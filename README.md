@@ -26,7 +26,7 @@ evaluación y copia externa antes de destruir la instancia.
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[dev]'
-mythos-light download-model
+python -m mythos_light download-model
 ```
 
 El comando guarda sólo los artefactos necesarios para inferencia en
@@ -36,7 +36,7 @@ El comando guarda sólo los artefactos necesarios para inferencia en
 Para elegir otro modelo o destino:
 
 ```bash
-mythos-light download-model \
+python -m mythos_light download-model \
   --model-id nvidia/segformer-b1-finetuned-ade-512-512 \
   --destination models/segformer-b1-ade-512
 ```
@@ -58,13 +58,13 @@ CUDA y el proyecto no debe sustituirlos.
 Comprueba de extremo a extremo que el modelo se carga y produce una máscara:
 
 ```bash
-mythos-light check-model
+python -m mythos_light check-model
 ```
 
 Comprueba la arquitectura adaptada image-to-image:
 
 ```bash
-mythos-light check-image-to-image
+python -m mythos_light check-image-to-image
 ```
 
 ## Arquitectura image-to-image
@@ -90,7 +90,7 @@ Instala el extra de entrenamiento y ejecuta el experimento reproducible:
 
 ```bash
 python -m pip install -e '.[inference,training,dev]'
-mythos-light train-fashion-mnist
+python -m mythos_light train-fashion-mnist
 ```
 
 El proceso convierte las imágenes a RGB de 64 × 64, genera rectángulos
@@ -143,7 +143,7 @@ supervisado inicial.
 Las máscaras de instancia de Open Images se convierten sin fondo rectangular:
 
 ```bash
-mythos-light prepare-open-images-cutouts \
+python -m mythos_light prepare-open-images-cutouts \
   --split train \
   --images-dir data/sources/open-images/images/train \
   --masks-dir data/sources/open-images/masks/train \
@@ -169,7 +169,7 @@ separado de cualquier contrato futuro de inferencia.
 Después de preparar las fuentes, el entrenamiento predeterminado ejecuta:
 
 ```bash
-mythos-light train-cyclegan \
+python -m mythos_light train-cyclegan \
   --dataset-name photographic_editor_v1 \
   --generator-architecture hybrid \
   --epochs 5 \

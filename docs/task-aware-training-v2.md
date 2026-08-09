@@ -50,7 +50,7 @@ BoxID, IoU estimado, caja, licencia, autor y URL cuando se entregan los CSV de
 metadata:
 
 ```bash
-mythos-light prepare-open-images-cutouts \
+python -m mythos_light prepare-open-images-cutouts \
   --split train \
   --images-dir data/sources/open-images/images/train \
   --masks-dir data/sources/open-images/masks/train \
@@ -59,7 +59,7 @@ mythos-light prepare-open-images-cutouts \
   --image-metadata-csv data/sources/open-images/train-images-with-rotation.csv \
   --max-cutouts 10000
 
-mythos-light prepare-open-images-cutouts \
+python -m mythos_light prepare-open-images-cutouts \
   --split validation \
   --images-dir data/sources/open-images/images/validation \
   --masks-dir data/sources/open-images/masks/validation \
@@ -77,7 +77,7 @@ sobrescribe silenciosamente.
 Después se construyen las recetas de edición:
 
 ```bash
-mythos-light prepare-edit-tasks \
+python -m mythos_light prepare-edit-tasks \
   --source-dataset data/cyclegan/photographic_editor_v1 \
   --cutout-train-dir data/sources/open-images-cutouts/train \
   --cutout-test-dir data/sources/open-images-cutouts/validation \
@@ -110,7 +110,7 @@ Por construcción, el error máximo fuera de la máscara es cero.
 ## Entrenamiento base
 
 ```bash
-mythos-light train-edit-tasks \
+python -m mythos_light train-edit-tasks \
   --manifest data/edit_tasks/editor_tasks_v2/task-manifest.json \
   --image-size 128 \
   --epochs 1 \
@@ -169,7 +169,7 @@ optimizadores, mejor costo, historial y estados aleatorios de CPU, CUDA y
 muestreo. La recuperación ocurre al límite de una época:
 
 ```bash
-mythos-light train-edit-tasks \
+python -m mythos_light train-edit-tasks \
   --manifest data/edit_tasks/editor_tasks_v2/task-manifest.json \
   --output-dir artifacts/edit-tasks \
   --epochs 100 \

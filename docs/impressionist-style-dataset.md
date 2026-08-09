@@ -22,7 +22,7 @@ impresionistas. El ZIP local tiene SHA-256
 ## Preparación
 
 ```bash
-mythos-light prepare-style-dataset \
+python -m mythos_light prepare-style-dataset \
   --preset impressionist-monet \
   --data-dir data
 ```

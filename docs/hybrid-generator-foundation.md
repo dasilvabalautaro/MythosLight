@@ -49,7 +49,7 @@ La corrida futura debe usar el dataset completo, resolución de al menos 256,
 checkpoints por época y validación cualitativa periódica:
 
 ```bash
-mythos-light train-cyclegan \
+python -m mythos_light train-cyclegan \
   --generator-architecture hybrid \
   --dataset-name mi-estilo \
   --image-size 256 \

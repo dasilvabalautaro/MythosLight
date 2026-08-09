@@ -60,7 +60,7 @@ elif [[ -d "$MYTHOS_OUTPUT_DIR" ]] && [[ -n "$(ls -A "$MYTHOS_OUTPUT_DIR")" ]]; 
 fi
 
 MYTHOS_COMMAND=(
-  mythos-light train-edit-tasks
+  python -m mythos_light train-edit-tasks
   --model-path "$MYTHOS_MODEL_PATH"
   --manifest "$MYTHOS_MANIFEST"
   --output-dir "$MYTHOS_OUTPUT_DIR"

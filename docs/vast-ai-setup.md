@@ -568,7 +568,7 @@ python scripts/extract_open_images_masks.py \
 Convierte las segmentaciones seleccionadas a objetos RGBA:
 
 ```bash
-mythos-light prepare-open-images-cutouts \
+python -m mythos_light prepare-open-images-cutouts \
   --split train \
   --images-dir data/sources/open-images/images/train \
   --masks-dir data/sources/open-images/masks/train \
@@ -578,7 +578,7 @@ mythos-light prepare-open-images-cutouts \
   --output-dir data/sources/open-images-cutouts \
   --max-cutouts 60000 --minimum-mask-pixels 256
 
-mythos-light prepare-open-images-cutouts \
+python -m mythos_light prepare-open-images-cutouts \
   --split validation \
   --images-dir data/sources/open-images/images/validation \
   --masks-dir data/sources/open-images/masks/validation \
@@ -595,9 +595,9 @@ detente: no entrenes con un plan parcialmente descargado.
 ### 3.3 Monet y dataset compuesto
 
 ```bash
-mythos-light prepare-style-dataset --preset impressionist-monet
+python -m mythos_light prepare-style-dataset --preset impressionist-monet
 
-mythos-light prepare-editor-dataset \
+python -m mythos_light prepare-editor-dataset \
   --data-dir data \
   --dataset-name photographic_editor_v1 \
   --coco-train-images data/sources/coco/train2017 \
@@ -621,7 +621,7 @@ generar el dataset.
 ### 3.4 Recetas task-aware
 
 ```bash
-mythos-light prepare-edit-tasks \
+python -m mythos_light prepare-edit-tasks \
   --source-dataset data/cyclegan/photographic_editor_v1 \
   --cutout-train-dir data/sources/open-images-cutouts/train \
   --cutout-test-dir data/sources/open-images-cutouts/validation \
@@ -653,7 +653,7 @@ No lances 50 épocas directamente. Primero valida el ciclo completo con un
 directorio separado:
 
 ```bash
-mythos-light train-edit-tasks \
+python -m mythos_light train-edit-tasks \
   --model-path models/segformer-b0-ade-512 \
   --manifest data/edit_tasks/editor_tasks_v2/task-manifest.json \
   --output-dir artifacts/edit-tasks/gpu-smoke \
@@ -879,7 +879,7 @@ Conserva al menos:
 ### Métricas avanzadas
 
 ```bash
-mythos-light evaluate-edit-tasks \
+python -m mythos_light evaluate-edit-tasks \
   --model-path models/segformer-b0-ade-512 \
   --checkpoint artifacts/edit-tasks/editor-v1/task-editor.safetensors \
   --manifest data/edit_tasks/editor_tasks_v2/task-manifest.json \
@@ -895,13 +895,13 @@ cachés ya apuntan a `.cache/vast` mediante `scripts/vast_env.sh`.
 ### Regresión visual congelada
 
 ```bash
-mythos-light prepare-regression-suite \
+python -m mythos_light prepare-regression-suite \
   --manifest data/edit_tasks/editor_tasks_v2/task-manifest.json \
   --output-dir data/regression \
   --suite-name editor-regression-v1 \
   --samples-per-task 100 --seed 42
 
-mythos-light evaluate-regression-suite \
+python -m mythos_light evaluate-regression-suite \
   --model-path models/segformer-b0-ade-512 \
   --checkpoint artifacts/edit-tasks/editor-v1/task-editor.safetensors \
   --suite-manifest data/regression/editor-regression-v1/regression-manifest.json \
@@ -919,7 +919,7 @@ Entrega únicamente `artifacts/regression/editor-v1/human-review/`. Retén
 `review-mapping.json`. Cuando regresen las planillas:
 
 ```bash
-mythos-light summarize-human-evaluation \
+python -m mythos_light summarize-human-evaluation \
   --scores reviews/reviewer-a.csv \
   --scores reviews/reviewer-b.csv \
   --review-mapping artifacts/regression/editor-v1/review-mapping.json \

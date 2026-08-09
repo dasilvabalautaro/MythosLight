@@ -17,7 +17,7 @@ lee arbitrariamente sus primeras imágenes: primero congela una selección.
 ## 1. Congelar el conjunto
 
 ```bash
-mythos-light prepare-regression-suite \
+python -m mythos_light prepare-regression-suite \
   --manifest data/edit_tasks/editor_tasks_v2/task-manifest.json \
   --output-dir data/regression \
   --suite-name editor-regression-v1 \
@@ -55,7 +55,7 @@ La primera línea base debe provenir de un checkpoint revisado, no simplemente
 del checkpoint más reciente:
 
 ```bash
-mythos-light evaluate-regression-suite \
+python -m mythos_light evaluate-regression-suite \
   --checkpoint artifacts/edit-tasks/task-editor.safetensors \
   --suite-manifest data/regression/editor-regression-v1/regression-manifest.json \
   --output-dir artifacts/regression/run-baseline-v1 \
@@ -72,7 +72,7 @@ Una línea base existente nunca se sobrescribe automáticamente.
 ## 3. Comparar un checkpoint candidato
 
 ```bash
-mythos-light evaluate-regression-suite \
+python -m mythos_light evaluate-regression-suite \
   --checkpoint artifacts/edit-tasks/candidate.safetensors \
   --suite-manifest data/regression/editor-regression-v1/regression-manifest.json \
   --output-dir artifacts/regression/run-candidate-001 \
@@ -123,7 +123,7 @@ Cada evaluador devuelve su propia copia completa de `scores.csv`. El identificad
 de evaluador debe ser estable dentro del archivo y distinto entre archivos:
 
 ```bash
-mythos-light summarize-human-evaluation \
+python -m mythos_light summarize-human-evaluation \
   --scores reviews/reviewer-a.csv \
   --scores reviews/reviewer-b.csv \
   --review-mapping artifacts/regression/run-candidate-001/review-mapping.json \

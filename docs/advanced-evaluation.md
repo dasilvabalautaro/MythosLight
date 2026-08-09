@@ -7,7 +7,7 @@ tareas. No se mezclan con el costo de entrenamiento y no modifican el
 checkpoint. El comando base sólo necesita SegFormer:
 
 ```bash
-mythos-light evaluate-edit-tasks \
+python -m mythos_light evaluate-edit-tasks \
   --checkpoint artifacts/edit-tasks/task-editor.safetensors \
   --manifest data/edit_tasks/editor_tasks_v2/task-manifest.json \
   --samples 1000 --image-size 256
@@ -39,7 +39,7 @@ python -m pip install -e '.[gpu,evaluation]'
 Luego:
 
 ```bash
-mythos-light evaluate-edit-tasks \
+python -m mythos_light evaluate-edit-tasks \
   --checkpoint artifacts/edit-tasks/task-editor.safetensors \
   --manifest data/edit_tasks/editor_tasks_v2/task-manifest.json \
   --samples 5000 --kid-subset-size 50 \
@@ -66,7 +66,7 @@ La pose es opcional porque Keypoint R-CNN añade un modelo ResNet-50-FPN y una
 descarga considerable:
 
 ```bash
-mythos-light evaluate-edit-tasks \
+python -m mythos_light evaluate-edit-tasks \
   --checkpoint artifacts/edit-tasks/task-editor.safetensors \
   --manifest data/edit_tasks/editor_tasks_v2/task-manifest.json \
   --samples 1000 --pose-metrics
@@ -85,7 +85,7 @@ por lo que fijamos la versión del entorno de entrenamiento. Referencia oficial:
 ```bash
 python -m pip install -e '.[gpu,evaluation]'
 
-mythos-light evaluate-edit-tasks \
+python -m mythos_light evaluate-edit-tasks \
   --checkpoint artifacts/edit-tasks/task-editor.safetensors \
   --manifest data/edit_tasks/editor_tasks_v2/task-manifest.json \
   --output-dir artifacts/edit-tasks/evaluation \
@@ -109,7 +109,7 @@ objeto B.
 El balance está activo por defecto. Puede desactivarse para una ablación:
 
 ```bash
-mythos-light train-edit-tasks --no-balanced-sampling ...
+python -m mythos_light train-edit-tasks --no-balanced-sampling ...
 ```
 
 Los manifiestos v2 siguen funcionando, pero todos sus objetos aparecen como

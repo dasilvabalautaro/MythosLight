@@ -44,9 +44,9 @@ if [[ -f "$MODEL_DIR/config.json" \
   && -f "$MODEL_DIR/model.safetensors" ]]; then
   echo "SegFormer ya fue restaurado en $MODEL_DIR; se omite la descarga."
 else
-  mythos-light download-model --destination "$MODEL_DIR"
+  python -m mythos_light download-model --destination "$MODEL_DIR"
 fi
-mythos-light check-model --model-path "$MODEL_DIR" --image-size 128
+python -m mythos_light check-model --model-path "$MODEL_DIR" --image-size 128
 
 pytest
 ruff check .

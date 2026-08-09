@@ -100,7 +100,7 @@ data/
 Construcción con Open Images:
 
 ```bash
-mythos-light prepare-editor-dataset \
+python -m mythos_light prepare-editor-dataset \
   --coco-train-images data/sources/coco/train2017 \
   --coco-train-keypoints data/sources/coco/annotations/person_keypoints_train2017.json \
   --coco-val-images data/sources/coco/val2017 \
@@ -114,7 +114,7 @@ mythos-light prepare-editor-dataset \
 Perfil local con Fashion-MNIST:
 
 ```bash
-mythos-light prepare-editor-dataset \
+python -m mythos_light prepare-editor-dataset \
   --dataset-name photographic_editor_smoke \
   --coco-train-images data/sources/coco/train2017 \
   --coco-train-keypoints data/sources/coco/annotations/person_keypoints_train2017.json \
@@ -149,7 +149,7 @@ data/cyclegan/photographic_editor_v1/
 Smoke test compatible con esta máquina:
 
 ```bash
-mythos-light train-cyclegan \
+python -m mythos_light train-cyclegan \
   --dataset-name photographic_editor_smoke \
   --image-size 128 --epochs 1 --batch-size 1 \
   --train-samples 128 --eval-samples 32
@@ -158,7 +158,7 @@ mythos-light train-cyclegan \
 Punto de partida para la GPU alquilada:
 
 ```bash
-mythos-light train-cyclegan \
+python -m mythos_light train-cyclegan \
   --dataset-name photographic_editor_v1 \
   --generator-architecture hybrid \
   --image-size 256 --epochs 100 --batch-size 4 \
