@@ -148,8 +148,10 @@ mythos-light prepare-open-images-cutouts \
 ```
 
 El entrenamiento por tareas combina reconstrucción enmascarada, estilo y un
-PatchGAN local condicionado por máscara/tarea. Produce checkpoints separados de
-generador y discriminador, métricas JSON, muestras y `training-costs.svg`.
+PatchGAN local condicionado por máscara/tarea. Además usa las cuatro escalas
+SegFormer como pérdida perceptual y armoniza color/bordes de los objetos
+sintéticos. Produce checkpoints separados, métricas, muestras,
+`training-costs.svg` y `training-state-latest.pt` para reanudar.
 
 Después de preparar las fuentes, el entrenamiento predeterminado ejecuta:
 

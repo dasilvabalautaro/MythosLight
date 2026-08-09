@@ -31,6 +31,11 @@ por muestra. Las imágenes originales no se duplican.
 - **Reemplazo:** se compone un objeto A en la entrada y un objeto B en el target;
   B también se entrega como condición.
 
+Antes de componer, `PhotometricHarmonizer` aproxima por canal la media y
+desviación del objeto a la región del fondo que ocupará. Limita el cambio para
+no borrar su identidad y suaviza el alfa del borde. La intensidad se deriva del
+`seed` de la receta: una misma muestra produce siempre el mismo resultado.
+
 Los objetos deben ser PNG RGBA con fondo transparente. Para producción, los
 recortes deben derivarse de máscaras de segmentación de Open Images u otra
 fuente con procedencia verificable. Las fotografías rectangulares sin máscara no
@@ -110,8 +115,10 @@ mythos-light train-edit-tasks \
   --image-size 128 \
   --epochs 1 \
   --batch-size 2 \
+  --perceptual-weight 0.05 \
   --adversarial-weight 0.02 \
-  --discriminator-learning-rate 0.0001
+  --discriminator-learning-rate 0.0001 \
+  --checkpoint-every 1
 ```
 
 La pérdida actual combina MAE dentro de la máscara, SSIM enmascarado y una
@@ -124,7 +131,16 @@ inpainting, eliminación y reemplazo, y guarda:
 - `task-discriminator.safetensors`;
 - `evaluation-samples.png` con seis columnas;
 - `training-metrics.json`;
-- `training-costs.svg`, con costo total, adversarial y MAE por tarea.
+- `training-costs.svg`, con costo total, perceptual, adversarial y MAE por tarea;
+- `training-state-latest.pt`, estado atómico para reanudar.
+
+## Perceptual multiescala
+
+`SegformerMultiScalePerceptualLoss` vuelve a usar el encoder MiT-B0 congelado.
+Compara predicción y target en sus cuatro escalas semánticas, normaliza los
+canales y pondera sólo los parches que intersectan la máscara. No requiere otro
+modelo como VGG ni una descarga adicional. El valor se registra como
+`perceptual_distance` y se controla con `--perceptual-weight`.
 
 ## Adversarial condicionado
 
@@ -145,6 +161,29 @@ El mejor generador continúa seleccionándose por la evaluación supervisada, no
 por el equilibrio momentáneo del GAN. `generator_adversarial`,
 `discriminator_loss` y `eval_adversarial` quedan registrados por época.
 
+## Reanudar una corrida
+
+Cada `--checkpoint-every N` épocas se reemplaza atómicamente
+`training-state-latest.pt`. Incluye pesos de generador y discriminador, ambos
+optimizadores, mejor costo, historial y estados aleatorios de CPU, CUDA y
+muestreo. La recuperación ocurre al límite de una época:
+
+```bash
+mythos-light train-edit-tasks \
+  --manifest data/edit_tasks/editor_tasks_v2/task-manifest.json \
+  --output-dir artifacts/edit-tasks \
+  --epochs 100 \
+  --resume-from artifacts/edit-tasks/training-state-latest.pt
+```
+
+`--epochs` expresa el total deseado, no épocas adicionales. Si el estado terminó
+en la época 40, el ejemplo continúa en 41 y termina en 100. El cargador rechaza
+estados con tamaño de imagen o arquitectura de discriminador incompatibles y
+usa carga restringida de PyTorch para no ejecutar objetos arbitrarios. El
+estado y los dos `.safetensors` deben restaurarse juntos dentro del mismo
+`--output-dir`; de esa manera se conserva tanto el modelo actual como el mejor
+modelo observado.
+
 ## Verificación local
 
 Un pase real forward + backward con SegFormer-B0, entrada 64×64 y el encoder
@@ -157,6 +196,11 @@ generador y discriminador recibieron gradientes no nulos, las pérdidas fueron
 finitas y el error máximo fuera de la máscara continuó siendo exactamente
 `0.0`.
 
+La comprobación posterior con las cuatro escalas perceptuales obtuvo distancia
+finita (`0.1047` con seed 42), gradiente no nulo en el generador y mantuvo el
+error exterior en `0.0`. El round-trip del estado reanudable también restauró
+pesos, optimizadores, época e historial en pruebas automatizadas.
+
 ## Límites actuales y siguiente iteración
 
 - La referencia Monet ya llega al generador y tiene una pérdida explícita, pero
@@ -167,7 +211,7 @@ finitas y el error máximo fuera de la máscara continuó siendo exactamente
   armonización de color, escala, iluminación y bordes para calidad fotográfica.
 - Faltan métricas perceptuales y evaluación semántica por tarea.
 
-El preprocesador de segmentaciones Open Images a recortes RGBA ya está
-implementado. La siguiente iteración debe añadir pérdida perceptual multiescala,
-armonización de las composiciones sintéticas y reanudación completa del estado
-de optimizadores para corridas largas.
+El preprocesador Open Images, el perceptual multiescala, la armonización y la
+reanudación ya están implementados. La siguiente iteración debe añadir métricas
+LPIPS/FID/KID por tarea, evaluación de preservación semántica/pose y un sampler
+balanceado por clase de objeto.

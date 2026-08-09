@@ -1,6 +1,10 @@
+import json
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 torch = pytest.importorskip("torch")
 
@@ -14,9 +18,13 @@ from mythos_light.domain.runtime import TaskEditTrainingEngine  # noqa: E402
 from mythos_light.infrastructure.edit_task_training import (  # noqa: E402
     EditTaskObjective,
     SegformerEditTaskTrainingEngine,
+    SegformerMultiScalePerceptualLoss,
     TaskConditionedPatchDiscriminator,
     masked_patch_lsgan_loss,
     masked_style_distance,
+)
+from mythos_light.infrastructure.hybrid_segformer_generator import (  # noqa: E402
+    TaskConditionedSegformerGenerator,
 )
 
 
@@ -124,6 +132,171 @@ def test_task_cost_chart_contains_all_three_panels(tmp_path: Path) -> None:
     assert "Reconstrucción" in content
     assert "Adversarial local" in content
     assert "MAE por tarea" in content
+
+
+class _FeaturePyramid(torch.nn.Module):
+    def forward(  # type: ignore[no-untyped-def]
+        self,
+        image,
+        output_hidden_states=True,
+        return_dict=True,
+    ):
+        del output_hidden_states, return_dict
+        return SimpleNamespace(
+            hidden_states=(
+                torch.nn.functional.avg_pool2d(image, 2),
+                torch.nn.functional.avg_pool2d(image, 4),
+            )
+        )
+
+
+class _TinyTaskGenerator(torch.nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.encoder = _FeaturePyramid()
+        self.decoder = torch.nn.Conv2d(3, 3, kernel_size=1)
+        self.register_buffer("image_mean", torch.zeros(1, 3, 1, 1))
+        self.register_buffer("image_std", torch.ones(1, 3, 1, 1))
+
+    def forward(self, source, mask, task, condition, style):  # type: ignore[no-untyped-def]
+        del task, condition, style
+        generated = torch.sigmoid(self.decoder(source))
+        return SimpleNamespace(image=source * (1 - mask) + generated * mask)
+
+
+class _CpuDevice:
+    def select(self) -> str:
+        return "cpu"
+
+
+def test_multiscale_perceptual_loss_is_masked_and_differentiable() -> None:
+    prediction = torch.zeros(1, 3, 32, 32, requires_grad=True)
+    target = torch.zeros_like(prediction)
+    with torch.no_grad():
+        target[:, :, 8:24, 8:24] = 1.0
+    mask = torch.zeros(1, 1, 32, 32)
+    mask[:, :, 8:24, 8:24] = 1.0
+    objective = SegformerMultiScalePerceptualLoss(
+        _FeaturePyramid(),
+        torch.zeros(1, 3, 1, 1),
+        torch.ones(1, 3, 1, 1),
+    )
+
+    distance = objective(prediction, target, mask)
+    distance.backward()
+
+    assert float(distance) > 0
+    assert prediction.grad is not None
+    assert float(prediction.grad.abs().sum()) > 0
+
+
+def test_training_state_round_trip_restores_models_and_history(tmp_path: Path) -> None:
+    generator = torch.nn.Conv2d(3, 3, kernel_size=1)
+    discriminator = TaskConditionedPatchDiscriminator(base_channels=8)
+    generator_optimizer = torch.optim.AdamW(generator.parameters(), lr=1e-3)
+    discriminator_optimizer = torch.optim.Adam(discriminator.parameters(), lr=1e-4)
+    loader_generator = torch.Generator().manual_seed(42)
+    config = EditTaskTrainingConfig(
+        model_path=tmp_path,
+        manifest_path=tmp_path / "manifest.json",
+        output_directory=tmp_path,
+        image_size=64,
+        epochs=2,
+        discriminator_base_channels=8,
+    )
+    metrics = EditTaskEpochMetrics(
+        1, 0.2, 0.1, 0.05, 0.0, 0.8, 0.2, 0.04, 0.05, 0.06, 1.0
+    )
+    expected = {name: value.detach().clone() for name, value in generator.state_dict().items()}
+    state_path = tmp_path / "training-state-latest.pt"
+
+    SegformerEditTaskTrainingEngine._save_training_state(
+        state_path,
+        config,
+        epoch=1,
+        best_loss=0.1,
+        history=[metrics],
+        model=generator,  # type: ignore[arg-type]
+        discriminator=discriminator,
+        generator_optimizer=generator_optimizer,
+        discriminator_optimizer=discriminator_optimizer,
+        loader_generator=loader_generator,
+    )
+    with torch.no_grad():
+        generator.weight.zero_()
+
+    start_epoch, best_loss, history = (
+        SegformerEditTaskTrainingEngine._restore_training_state(
+            state_path,
+            config,
+            generator,  # type: ignore[arg-type]
+            discriminator,
+            generator_optimizer,
+            discriminator_optimizer,
+            loader_generator,
+            "cpu",
+        )
+    )
+
+    assert start_epoch == 2
+    assert best_loss == pytest.approx(0.1)
+    assert history == [metrics]
+    for name, value in generator.state_dict().items():
+        assert torch.equal(value, expected[name])
+    assert not (tmp_path / ".training-state-latest.pt.tmp").exists()
+
+
+def test_training_engine_creates_and_resumes_complete_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = tmp_path / "content.png"
+    style = tmp_path / "style.png"
+    Image.new("RGB", (64, 64), (80, 100, 120)).save(content)
+    Image.new("RGB", (64, 64), (150, 90, 60)).save(style)
+    record = {
+        "id": "inpaint-1",
+        "task": 0,
+        "content": str(content),
+        "style": str(style),
+        "object_a": str(content),
+        "object_b": str(style),
+        "seed": 42,
+    }
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"records": {"train": [record], "test": [record]}}))
+    monkeypatch.setattr(
+        TaskConditionedSegformerGenerator,
+        "from_pretrained",
+        classmethod(lambda cls, *args, **kwargs: _TinyTaskGenerator()),
+    )
+    output = tmp_path / "output"
+    config = EditTaskTrainingConfig(
+        model_path=tmp_path,
+        manifest_path=manifest,
+        output_directory=output,
+        image_size=64,
+        epochs=1,
+        batch_size=1,
+        train_samples=1,
+        eval_samples=1,
+        discriminator_base_channels=8,
+    )
+
+    first = SegformerEditTaskTrainingEngine(_CpuDevice()).train(config)
+
+    assert first.training_state_path is not None
+    assert first.training_state_path.is_file()
+    assert first.checkpoint_path.is_file()
+    assert first.discriminator_checkpoint_path is not None
+    assert first.discriminator_checkpoint_path.is_file()
+    assert first.cost_chart_path is not None
+    assert first.cost_chart_path.is_file()
+
+    resumed = SegformerEditTaskTrainingEngine(_CpuDevice()).train(
+        replace(config, epochs=2, resume_from=first.training_state_path)
+    )
+
+    assert [metrics.epoch for metrics in resumed.history] == [1, 2]
 
 
 def test_train_edit_tasks_validates_and_normalizes_paths(tmp_path: Path) -> None:

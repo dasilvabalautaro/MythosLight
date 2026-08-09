@@ -6,7 +6,7 @@ import random
 from dataclasses import asdict
 from pathlib import Path
 from time import perf_counter
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import torch
@@ -16,6 +16,7 @@ from torch import Tensor, nn
 from torch.nn import functional as functional
 from torch.optim import Adam, AdamW
 from torch.utils.data import DataLoader
+from transformers import SegformerModel
 
 from mythos_light.domain.models import (
     EditTask,
@@ -174,6 +175,52 @@ def masked_patch_lsgan_loss(logits: Tensor, mask: Tensor, real: bool) -> Tensor:
     return result
 
 
+class SegformerMultiScalePerceptualLoss(nn.Module):
+    """Distancia semántica en las cuatro escalas MiT de SegFormer."""
+
+    def __init__(self, encoder: SegformerModel, image_mean: Tensor, image_std: Tensor) -> None:
+        super().__init__()
+        self.encoder = encoder
+        self.encoder.requires_grad_(False)
+        self.register_buffer("image_mean", image_mean.detach().clone(), persistent=False)
+        self.register_buffer("image_std", image_std.detach().clone(), persistent=False)
+
+    def forward(self, prediction: Tensor, target: Tensor, mask: Tensor) -> Tensor:
+        prediction_features = self._encode(prediction)
+        with torch.no_grad():
+            target_features = self._encode(target)
+        distances: list[Tensor] = []
+        for prediction_feature, target_feature in zip(
+            prediction_features, target_features, strict=True
+        ):
+            prediction_normalized = functional.normalize(prediction_feature, dim=1)
+            target_normalized = functional.normalize(target_feature, dim=1)
+            feature_mask = functional.adaptive_max_pool2d(
+                mask, prediction_feature.shape[-2:]
+            )
+            distances.append(
+                masked_mean(
+                    (prediction_normalized - target_normalized).abs(),
+                    feature_mask,
+                )
+            )
+        if not distances:
+            raise RuntimeError("SegFormer no devolvió escalas para la pérdida perceptual.")
+        result: Tensor = torch.stack(distances).mean()
+        return result
+
+    def _encode(self, image: Tensor) -> tuple[Tensor, ...]:
+        normalized = (image - self.image_mean) / self.image_std
+        encoded = self.encoder(
+            normalized,
+            output_hidden_states=True,
+            return_dict=True,
+        )
+        if encoded.hidden_states is None:
+            raise RuntimeError("SegFormer no devolvió hidden_states.")
+        return tuple(encoded.hidden_states)
+
+
 class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
     def __init__(self, device_selector: DeviceSelector | None = None) -> None:
         self._device_selector = device_selector or AutomaticTorchDeviceSelector()
@@ -182,7 +229,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
         self._seed_everything(config.seed)
         device = self._device_selector.select()
         config.output_directory.mkdir(parents=True, exist_ok=True)
-        train_loader, eval_loader = self._loaders(config)
+        train_loader, eval_loader, loader_generator = self._loaders(config)
         model = TaskConditionedSegformerGenerator.from_pretrained(
             config.model_path,
             freeze_encoder=True,
@@ -194,6 +241,11 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
         )
         discriminator = TaskConditionedPatchDiscriminator(
             base_channels=config.discriminator_base_channels
+        ).to(device)
+        perceptual_objective = SegformerMultiScalePerceptualLoss(
+            model.encoder,
+            model.image_mean,
+            model.image_std,
         ).to(device)
         generator_optimizer = AdamW(
             (parameter for parameter in model.parameters() if parameter.requires_grad),
@@ -212,17 +264,37 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
         samples_path = config.output_directory / "evaluation-samples.png"
         metrics_path = config.output_directory / "training-metrics.json"
         chart_path = config.output_directory / "training-costs.svg"
+        training_state_path = config.output_directory / "training-state-latest.pt"
         history: list[EditTaskEpochMetrics] = []
         best_loss = math.inf
-        for epoch in range(1, config.epochs + 1):
+        start_epoch = 1
+        if config.resume_from is not None:
+            if not checkpoint_path.is_file() or not discriminator_checkpoint_path.is_file():
+                raise ValueError(
+                    "La reanudación requiere task-editor.safetensors y "
+                    "task-discriminator.safetensors en output_directory."
+                )
+            start_epoch, best_loss, history = self._restore_training_state(
+                config.resume_from,
+                config,
+                model,
+                discriminator,
+                generator_optimizer,
+                discriminator_optimizer,
+                loader_generator,
+                device,
+            )
+        for epoch in range(start_epoch, config.epochs + 1):
             started = perf_counter()
             training = self._train_epoch(
                 model,
                 discriminator,
                 train_loader,
                 objective,
+                perceptual_objective,
                 generator_optimizer,
                 discriminator_optimizer,
+                config.perceptual_weight,
                 config.adversarial_weight,
                 device,
             )
@@ -231,6 +303,8 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                 discriminator,
                 eval_loader,
                 objective,
+                perceptual_objective,
+                config.perceptual_weight,
                 device,
             )
             metrics = EditTaskEpochMetrics(
@@ -248,16 +322,35 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                 generator_adversarial=training["adversarial"],
                 discriminator_loss=training["discriminator"],
                 eval_adversarial=evaluation["adversarial"],
+                perceptual_distance=evaluation["perceptual"],
             )
             history.append(metrics)
             print(json.dumps(asdict(metrics)), flush=True)
-            if metrics.eval_loss < best_loss:
+            is_best = metrics.eval_loss < best_loss
+            if is_best:
                 best_loss = metrics.eval_loss
                 save_model(model, str(checkpoint_path))
                 save_model(discriminator, str(discriminator_checkpoint_path))
                 self._save_samples(model, eval_loader, samples_path, device)
             self._write_metrics(config, history, metrics_path)
             self._write_cost_chart(history, chart_path)
+            if (
+                is_best
+                or epoch % config.checkpoint_every == 0
+                or epoch == config.epochs
+            ):
+                self._save_training_state(
+                    training_state_path,
+                    config,
+                    epoch,
+                    best_loss,
+                    history,
+                    model,
+                    discriminator,
+                    generator_optimizer,
+                    discriminator_optimizer,
+                    loader_generator,
+                )
         return EditTaskTrainingResult(
             device=device,
             checkpoint_path=checkpoint_path,
@@ -266,6 +359,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
             history=tuple(history),
             cost_chart_path=chart_path,
             discriminator_checkpoint_path=discriminator_checkpoint_path,
+            training_state_path=training_state_path,
         )
 
     @staticmethod
@@ -274,10 +368,96 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
         np.random.seed(seed)
         torch.manual_seed(seed)
 
+    @classmethod
+    def _save_training_state(
+        cls,
+        target: Path,
+        config: EditTaskTrainingConfig,
+        epoch: int,
+        best_loss: float,
+        history: list[EditTaskEpochMetrics],
+        model: TaskConditionedSegformerGenerator,
+        discriminator: TaskConditionedPatchDiscriminator,
+        generator_optimizer: AdamW,
+        discriminator_optimizer: Adam,
+        loader_generator: torch.Generator,
+    ) -> None:
+        payload: dict[str, Any] = {
+            "schema_version": 1,
+            "epoch": epoch,
+            "best_loss": best_loss,
+            "signature": cls._training_signature(config),
+            "history": [asdict(item) for item in history],
+            "generator": model.state_dict(),
+            "discriminator": discriminator.state_dict(),
+            "generator_optimizer": generator_optimizer.state_dict(),
+            "discriminator_optimizer": discriminator_optimizer.state_dict(),
+            "torch_rng_state": torch.get_rng_state(),
+            "cuda_rng_states": (
+                torch.cuda.get_rng_state_all() if torch.cuda.is_available() else []
+            ),
+            "loader_generator_state": loader_generator.get_state(),
+        }
+        temporary = target.with_name(f".{target.name}.tmp")
+        torch.save(payload, temporary)
+        temporary.replace(target)
+
+    @classmethod
+    def _restore_training_state(
+        cls,
+        source: Path,
+        config: EditTaskTrainingConfig,
+        model: TaskConditionedSegformerGenerator,
+        discriminator: TaskConditionedPatchDiscriminator,
+        generator_optimizer: AdamW,
+        discriminator_optimizer: Adam,
+        loader_generator: torch.Generator,
+        device: str,
+    ) -> tuple[int, float, list[EditTaskEpochMetrics]]:
+        payload = cast(
+            dict[str, Any],
+            torch.load(source, map_location=device, weights_only=True),
+        )
+        if payload.get("schema_version") != 1:
+            raise ValueError("Versión de estado de entrenamiento no compatible.")
+        if payload.get("signature") != cls._training_signature(config):
+            raise ValueError(
+                "El estado no coincide con image_size o arquitectura del discriminador."
+            )
+        model.load_state_dict(payload["generator"])
+        discriminator.load_state_dict(payload["discriminator"])
+        generator_optimizer.load_state_dict(payload["generator_optimizer"])
+        discriminator_optimizer.load_state_dict(payload["discriminator_optimizer"])
+        torch.set_rng_state(cast(Tensor, payload["torch_rng_state"]).cpu())
+        cuda_states = cast(list[Tensor], payload.get("cuda_rng_states", []))
+        if torch.cuda.is_available() and cuda_states:
+            for device_index, state in enumerate(
+                cuda_states[: torch.cuda.device_count()]
+            ):
+                torch.cuda.set_rng_state(state, device=device_index)
+        loader_generator.set_state(cast(Tensor, payload["loader_generator_state"]).cpu())
+        epoch = int(payload["epoch"])
+        if epoch >= config.epochs:
+            raise ValueError(
+                f"El estado ya alcanzó la época {epoch}; configura --epochs por encima de ella."
+            )
+        history_payload = cast(list[dict[str, Any]], payload["history"])
+        history = [EditTaskEpochMetrics(**item) for item in history_payload]
+        if not history or history[-1].epoch != epoch:
+            raise ValueError("El historial del checkpoint no coincide con su época.")
+        return epoch + 1, float(payload["best_loss"]), history
+
+    @staticmethod
+    def _training_signature(config: EditTaskTrainingConfig) -> dict[str, int]:
+        return {
+            "image_size": config.image_size,
+            "discriminator_base_channels": config.discriminator_base_channels,
+        }
+
     @staticmethod
     def _loaders(
         config: EditTaskTrainingConfig,
-    ) -> tuple[DataLoader[EditBatch], DataLoader[EditBatch]]:
+    ) -> tuple[DataLoader[EditBatch], DataLoader[EditBatch], torch.Generator]:
         train = TaskAwareEditDataset(
             config.manifest_path,
             "train",
@@ -291,21 +471,20 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
             max_samples=config.eval_samples,
         )
         generator = torch.Generator().manual_seed(config.seed)
-        return (
-            DataLoader(
-                train,
-                batch_size=config.batch_size,
-                shuffle=True,
-                num_workers=0,
-                generator=generator,
-            ),
-            DataLoader(
-                evaluation,
-                batch_size=config.batch_size,
-                shuffle=False,
-                num_workers=0,
-            ),
+        train_loader = DataLoader(
+            train,
+            batch_size=config.batch_size,
+            shuffle=True,
+            num_workers=0,
+            generator=generator,
         )
+        eval_loader = DataLoader(
+            evaluation,
+            batch_size=config.batch_size,
+            shuffle=False,
+            num_workers=0,
+        )
+        return train_loader, eval_loader, generator
 
     @staticmethod
     def _move(batch: EditBatch, device: str) -> EditBatch:
@@ -317,8 +496,10 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
         discriminator: TaskConditionedPatchDiscriminator,
         loader: DataLoader[EditBatch],
         objective: EditTaskObjective,
+        perceptual_objective: SegformerMultiScalePerceptualLoss,
         generator_optimizer: AdamW,
         discriminator_optimizer: Adam,
+        perceptual_weight: float,
         adversarial_weight: float,
         device: str,
     ) -> dict[str, float]:
@@ -345,6 +526,11 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                 batch["edit_mask"],
                 batch["style_image"],
             )
+            perceptual_distance = perceptual_objective(
+                output.image,
+                batch["target_image"],
+                batch["edit_mask"],
+            )
             fake_logits = discriminator(
                 output.image,
                 batch["source_image"],
@@ -354,7 +540,11 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
             adversarial_loss = masked_patch_lsgan_loss(
                 fake_logits, batch["edit_mask"], real=True
             )
-            generator_loss = reconstruction_loss + adversarial_weight * adversarial_loss
+            generator_loss = (
+                reconstruction_loss
+                + perceptual_weight * perceptual_distance
+                + adversarial_weight * adversarial_loss
+            )
             generator_loss.backward()
             torch.nn.utils.clip_grad_norm_(
                 (parameter for parameter in model.parameters() if parameter.requires_grad),
@@ -406,6 +596,8 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
         discriminator: TaskConditionedPatchDiscriminator,
         loader: DataLoader[EditBatch],
         objective: EditTaskObjective,
+        perceptual_objective: SegformerMultiScalePerceptualLoss,
+        perceptual_weight: float,
         device: str,
     ) -> dict[str, float]:
         model.eval()
@@ -417,6 +609,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
             "ssim": 0.0,
             "style_distance": 0.0,
             "adversarial": 0.0,
+            "perceptual": 0.0,
         }
         task_totals = {task: 0.0 for task in EditTask}
         task_counts = {task: 0 for task in EditTask}
@@ -437,6 +630,12 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                     batch["edit_mask"],
                     batch["style_image"],
                 )
+                perceptual_distance = perceptual_objective(
+                    output.image,
+                    batch["target_image"],
+                    batch["edit_mask"],
+                )
+                loss = loss + perceptual_weight * perceptual_distance
                 adversarial = masked_patch_lsgan_loss(
                     discriminator(
                         output.image,
@@ -455,6 +654,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                     ("ssim", ssim),
                     ("style_distance", style_distance),
                     ("adversarial", adversarial),
+                    ("perceptual", perceptual_distance),
                 ):
                     totals[name] += float(value) * batch_size
                 self._accumulate_task_mae(output.image, batch, task_totals, task_counts)
@@ -535,6 +735,8 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
         serializable: dict[str, Any] = asdict(config)
         for key in ("model_path", "manifest_path", "output_directory"):
             serializable[key] = str(serializable[key])
+        if serializable["resume_from"] is not None:
+            serializable["resume_from"] = str(serializable["resume_from"])
         target.write_text(
             json.dumps(
                 {"config": serializable, "history": [asdict(item) for item in history]},
@@ -557,6 +759,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                 (
                     ("G total train", "train_loss", "#2563eb"),
                     ("Eval supervisada", "eval_loss", "#059669"),
+                    ("Perceptual", "perceptual_distance", "#d97706"),
                 ),
             ),
             (

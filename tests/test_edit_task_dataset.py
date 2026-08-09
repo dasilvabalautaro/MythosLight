@@ -3,11 +3,13 @@ from pathlib import Path
 
 import pytest
 from PIL import Image, ImageDraw
+from torchvision.transforms.functional import pil_to_tensor
 
 from mythos_light.domain.models import EditTask, EditTaskDatasetConfig
 from mythos_light.infrastructure.edit_task_dataset import (
     EditTaskManifestRepository,
     FreeFormMaskGenerator,
+    PhotometricHarmonizer,
     TaskAwareEditDataset,
 )
 
@@ -90,3 +92,22 @@ def test_free_form_masks_are_reproducible_and_non_empty() -> None:
 
     assert torch.equal(first, second)
     assert 0.05 < float(first.mean()) < 0.8
+
+
+def test_photometric_harmonization_matches_background_and_is_reproducible() -> None:
+    cutout = Image.new("RGBA", (32, 24), (220, 30, 20, 0))
+    ImageDraw.Draw(cutout).rectangle((4, 3, 27, 20), fill=(220, 30, 20, 255))
+    background = Image.new("RGB", cutout.size, (80, 100, 120))
+    harmonizer = PhotometricHarmonizer(minimum_strength=0.8, maximum_strength=0.8)
+
+    first = harmonizer.apply(cutout, background, seed=42)
+    second = harmonizer.apply(cutout, background, seed=42)
+
+    assert first.tobytes() == second.tobytes()
+    original = pil_to_tensor(cutout.convert("RGB")).float().mean(dim=(1, 2))
+    adapted = pil_to_tensor(first.convert("RGB")).float().mean(dim=(1, 2))
+    background_mean = pil_to_tensor(background).float().mean(dim=(1, 2))
+    assert float((adapted - background_mean).abs().mean()) < float(
+        (original - background_mean).abs().mean()
+    )
+    assert first.getchannel("A").getextrema() == (0, 255)

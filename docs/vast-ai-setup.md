@@ -79,6 +79,11 @@ Antes de destruir una instancia, exporta checkpoints, métricas y muestras. En
 una instancia interrumpible, guarda un checkpoint por época y sincronízalo con
 almacenamiento externo.
 
+Para corridas largas, conserva especialmente `training-state-latest.pt`. Al
+crear otra instancia o reiniciar el proceso, restáuralo junto con datasets y
+pesos, y pásalo mediante `train-edit-tasks --resume-from`. El número de
+`--epochs` es el total final que debe alcanzar la corrida.
+
 ## Regreso a esta máquina
 
 El perfil del iMac Intel se mantiene separado:

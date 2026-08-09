@@ -27,17 +27,31 @@ class TrainEditTasks:
             or config.discriminator_learning_rate <= 0
             or config.outside_weight < 0
             or config.style_weight < 0
+            or config.perceptual_weight < 0
             or config.adversarial_weight < 0
         ):
             raise ValueError("Los pesos y learning_rate no pueden ser negativos.")
         if config.discriminator_base_channels < 8:
             raise ValueError("discriminator_base_channels debe ser al menos 8.")
+        if config.checkpoint_every <= 0:
+            raise ValueError("checkpoint_every debe ser positivo.")
+        if config.resume_from is not None and not config.resume_from.expanduser().is_file():
+            raise ValueError(f"No existe el estado para reanudar: {config.resume_from}")
         if not 0 <= config.ssim_weight <= 1:
             raise ValueError("ssim_weight debe estar entre 0 y 1.")
+        output_directory = config.output_directory.expanduser().resolve()
+        resume_from = (
+            config.resume_from.expanduser().resolve()
+            if config.resume_from is not None
+            else None
+        )
+        if resume_from is not None and resume_from.parent != output_directory:
+            raise ValueError("resume_from debe estar dentro de output_directory.")
         normalized = replace(
             config,
             model_path=config.model_path.expanduser().resolve(),
             manifest_path=config.manifest_path.expanduser().resolve(),
-            output_directory=config.output_directory.expanduser().resolve(),
+            output_directory=output_directory,
+            resume_from=resume_from,
         )
         return self._engine.train(normalized)

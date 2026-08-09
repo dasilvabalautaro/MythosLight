@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import torch
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 from torch import Tensor
 from torch.utils.data import Dataset
 from torchvision.transforms.functional import pil_to_tensor  # type: ignore[import-untyped]
@@ -209,6 +209,60 @@ class FreeFormMaskGenerator:
         return tensor
 
 
+class PhotometricHarmonizer:
+    """Adapta color y bordes del objeto al fondo sintético conocido."""
+
+    def __init__(
+        self,
+        minimum_strength: float = 0.55,
+        maximum_strength: float = 0.85,
+    ) -> None:
+        if not 0 <= minimum_strength <= maximum_strength <= 1:
+            raise ValueError("La intensidad de armonización debe estar entre 0 y 1.")
+        self._minimum_strength = minimum_strength
+        self._maximum_strength = maximum_strength
+
+    def apply(
+        self,
+        cutout: Image.Image,
+        background_crop: Image.Image,
+        seed: int,
+    ) -> Image.Image:
+        rgba = cutout.convert("RGBA")
+        background = background_crop.convert("RGB").resize(
+            rgba.size, Image.Resampling.BILINEAR
+        )
+        foreground_tensor = pil_to_tensor(rgba.convert("RGB")).float().div(255.0)
+        background_tensor = pil_to_tensor(background).float().div(255.0)
+        alpha = pil_to_tensor(rgba.getchannel("A")).float().div(255.0)
+        denominator = alpha.sum(dim=(1, 2)).clamp_min(1.0)
+        foreground_mean = (foreground_tensor * alpha).sum(dim=(1, 2)) / denominator
+        foreground_variance = (
+            (foreground_tensor - foreground_mean[:, None, None]).square() * alpha
+        ).sum(dim=(1, 2)) / denominator
+        background_mean = background_tensor.mean(dim=(1, 2))
+        background_std = background_tensor.std(dim=(1, 2)).clamp_min(0.02)
+        foreground_std = foreground_variance.sqrt().clamp_min(0.02)
+        scale = (background_std / foreground_std).clamp(0.5, 2.0)
+        matched = (
+            (foreground_tensor - foreground_mean[:, None, None])
+            * scale[:, None, None]
+            + background_mean[:, None, None]
+        ).clamp(0.0, 1.0)
+        strength = random.Random(seed).uniform(
+            self._minimum_strength, self._maximum_strength
+        )
+        harmonized = foreground_tensor.lerp(matched, strength)
+        rgb_array = harmonized.mul(255).byte().permute(1, 2, 0).numpy()
+        feather_radius = max(0.5, max(rgba.size) / 128)
+        feathered_alpha = rgba.getchannel("A").filter(
+            ImageFilter.GaussianBlur(radius=feather_radius)
+        )
+        result = Image.fromarray(rgb_array).convert("RGBA")
+        result.putalpha(feathered_alpha)
+        return result
+
+
 class TaskAwareEditDataset(Dataset[EditBatch]):
     def __init__(
         self,
@@ -228,6 +282,7 @@ class TaskAwareEditDataset(Dataset[EditBatch]):
             raise ValueError(f"El split {split} no contiene muestras.")
         self._image_size = image_size
         self._mask_generator = FreeFormMaskGenerator()
+        self._harmonizer = PhotometricHarmonizer()
 
     def __len__(self) -> int:
         return len(self._records)
@@ -305,8 +360,12 @@ class TaskAwareEditDataset(Dataset[EditBatch]):
         )
         left = generator.randint(0, self._image_size - resized.width)
         top = generator.randint(0, self._image_size - resized.height)
+        background_crop = background_image.crop(
+            (left, top, left + resized.width, top + resized.height)
+        )
+        harmonized = self._harmonizer.apply(resized, background_crop, seed)
         layer = Image.new("RGBA", background_image.size, (0, 0, 0, 0))
-        layer.alpha_composite(resized, (left, top))
+        layer.alpha_composite(harmonized, (left, top))
         composed = Image.alpha_composite(background_image, layer).convert("RGB")
         mask = (pil_to_tensor(layer.getchannel("A")) > 0).float()
         condition_canvas = Image.new("RGBA", background_image.size, (0, 0, 0, 0))
