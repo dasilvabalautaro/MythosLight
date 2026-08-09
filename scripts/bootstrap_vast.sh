@@ -38,8 +38,15 @@ python -m pip install -e '.[gpu,evaluation,dev]'
 # La instalación del proyecto no debe reemplazar el runtime CUDA de la plantilla.
 python -m pip check
 
-mythos-light download-model
-mythos-light check-model --image-size 128
+MODEL_DIR="${MYTHOS_MODEL_DIR:-${MYTHOS_MODEL_PATH:-models/segformer-b0-ade-512}}"
+if [[ -f "$MODEL_DIR/config.json" \
+  && -f "$MODEL_DIR/preprocessor_config.json" \
+  && -f "$MODEL_DIR/model.safetensors" ]]; then
+  echo "SegFormer ya fue restaurado en $MODEL_DIR; se omite la descarga."
+else
+  mythos-light download-model --destination "$MODEL_DIR"
+fi
+mythos-light check-model --model-path "$MODEL_DIR" --image-size 128
 
 pytest
 ruff check .

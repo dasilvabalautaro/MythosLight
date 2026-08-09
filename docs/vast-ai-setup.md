@@ -6,7 +6,7 @@ Esta guía lleva una instancia vacía hasta un candidato evaluado de Mythos Ligh
 
 1. elegir y alquilar una GPU;
 2. instalar el proyecto sin sustituir el PyTorch CUDA de la plantilla;
-3. descargar y preparar COCO, Open Images y Monet;
+3. restaurar desde Drive —o descargar— y preparar COCO, Open Images y Monet;
 4. ejecutar smoke test y calibración de memoria;
 5. entrenar con CUDA obligatorio, AMP y checkpoints reanudables;
 6. evaluar métricas automáticas, regresión visual y revisión humana;
@@ -69,6 +69,102 @@ git rev-parse HEAD
 Guarda el SHA mostrado. El repositorio no incluye `data/`, `models/`,
 `artifacts/`, cachés, claves ni pesos; éstos se reconstruyen o restauran en la
 instancia.
+
+### Flujo recomendado: preparar localmente y subir paquetes a Drive
+
+Para este proyecto no conviene repetir en cada alquiler decenas de miles de
+peticiones a COCO y Open Images. El flujo principal será:
+
+1. descargar y preparar una sola vez las fuentes pesadas en la máquina local;
+2. agrupar cada fuente lógica en un `.tar` independiente;
+3. calcular SHA-256 y subir los paquetes a una carpeta de Google Drive;
+4. restaurar cada paquete desde `/tmp` en la instancia GPU;
+5. generar en la instancia sólo los manifiestos finales y entrenar.
+
+Un `.tar` sin gzip es intencional. JPEG, PNG, ZIP y SafeTensors ya están
+comprimidos; aplicar gzip otra vez suele ahorrar poco y consume muchas horas de
+CPU. El beneficio importante es convertir miles o millones de archivos en unas
+pocas transferencias grandes.
+
+En la máquina local, usa el mismo commit que se clonará en Vast.ai. Ejecuta las
+descargas y la preparación descritas en 3.1, 3.2 y el primer comando de 3.3.
+Descarga también SegFormer con `mythos-light download-model`. Antes de empaquetar
+deben existir, como mínimo:
+
+```bash
+test -f data/sources/coco/annotations/person_keypoints_train2017.json
+test -f data/sources/coco/annotations/person_keypoints_val2017.json
+test -f data/sources/open-images/plans/train/subset-plan.json
+test -f data/sources/open-images/plans/validation/subset-plan.json
+test -d data/sources/open-images/images/train
+test -d data/sources/open-images/images/validation
+test -d data/sources/open-images-cutouts/train
+test -d data/sources/open-images-cutouts/validation
+test -d data/cyclegan/monet2photo
+test -f models/segformer-b0-ade-512/model.safetensors
+```
+
+No transfieras `data/downloads/` ni todas las máscaras crudas de Open Images
+después de producir correctamente los cutouts. Son reconstruibles y sólo
+duplicarían espacio. Conserva las anotaciones, planes, fotografías escogidas y
+cutouts que sí alimentan el dataset final.
+
+Desde la raíz local del repositorio crea los cinco paquetes. En macOS,
+`COPYFILE_DISABLE=1` evita añadir archivos auxiliares `._*`:
+
+```bash
+mkdir -p transfer/editor-datasets-v1
+export COPYFILE_DISABLE=1
+
+tar -cf transfer/editor-datasets-v1/coco-person-2017-v1.tar \
+  -C . data/sources/coco
+
+tar -cf transfer/editor-datasets-v1/open-images-editor-source-v1.tar \
+  -C . \
+  data/sources/open-images/annotations \
+  data/sources/open-images/plans \
+  data/sources/open-images/images
+
+tar -cf transfer/editor-datasets-v1/open-images-editor-cutouts-v1.tar \
+  -C . data/sources/open-images-cutouts
+
+tar -cf transfer/editor-datasets-v1/monet2photo-v1.tar \
+  -C . data/cyclegan/monet2photo
+
+tar -cf transfer/editor-datasets-v1/segformer-b0-ade512-v1.tar \
+  -C . models/segformer-b0-ade-512
+```
+
+Verifica que cada archivo se pueda listar y crea un único manifiesto de hashes:
+
+```bash
+tar -tf transfer/editor-datasets-v1/coco-person-2017-v1.tar >/dev/null
+tar -tf transfer/editor-datasets-v1/open-images-editor-source-v1.tar >/dev/null
+tar -tf transfer/editor-datasets-v1/open-images-editor-cutouts-v1.tar >/dev/null
+tar -tf transfer/editor-datasets-v1/monet2photo-v1.tar >/dev/null
+tar -tf transfer/editor-datasets-v1/segformer-b0-ade512-v1.tar >/dev/null
+
+cd transfer/editor-datasets-v1
+shasum -a 256 \
+  coco-person-2017-v1.tar \
+  open-images-editor-source-v1.tar \
+  open-images-editor-cutouts-v1.tar \
+  monet2photo-v1.tar \
+  segformer-b0-ade512-v1.tar \
+  > SHA256SUMS
+shasum -a 256 -c SHA256SUMS
+du -sh . *.tar
+cd ../..
+```
+
+Sube a una misma carpeta de Drive los cinco `.tar` y `SHA256SUMS`. Conserva los
+paquetes locales hasta completar una restauración y un preflight en la GPU. Para
+usar `gdown` sin autenticación, comparte los archivos como **Lector / Cualquier
+persona con el enlace** y copia el enlace individual de cada uno. No publiques
+esos enlaces en Git. Google documenta los permisos de
+[archivos compartidos](https://support.google.com/drive/answer/2494822) y
+`gdown` documenta las descargas grandes y reanudables en su
+[repositorio oficial](https://github.com/wkentaro/gdown).
 
 ## 1. Crear la instancia
 
@@ -149,7 +245,107 @@ El SHA debe coincidir con el anotado antes de alquilar. Si el repositorio es
 privado, usa una deploy key SSH de sólo lectura o el mecanismo de secretos del
 proveedor; no incluyas un token en la URL.
 
-Ejecuta el bootstrap:
+### 2.1 Restaurar los paquetes de Drive
+
+Haz esta restauración **antes** del bootstrap para que éste valide el SegFormer
+transferido y omita su descarga desde Hugging Face. Primero comprueba dónde vive
+`/tmp` y cuánto espacio tiene:
+
+```bash
+df -h /tmp /workspace
+```
+
+En muchas plantillas `/tmp` comparte el disco del contenedor; no es espacio
+gratuito ni independiente. Con 250 GiB el flujo recomendado es descargar,
+verificar, extraer y borrar un paquete cada vez. Si `/tmp` tiene menos espacio
+que el paquete más grande, sustituye `/tmp/mythos-transfer` por
+`/workspace/.mythos-transfer` en los comandos siguientes.
+
+Instala el cliente y descarga primero el manifiesto. `--continue` permite
+reanudar una descarga interrumpida por Drive:
+
+```bash
+python -m pip install --upgrade gdown
+
+export MYTHOS_PROJECT_DIR=/workspace/MythosLight
+export MYTHOS_TRANSFER_TMP=/tmp/mythos-transfer
+mkdir -p "$MYTHOS_TRANSFER_TMP"
+
+gdown --continue 'TU_URL_DRIVE_SHA256SUMS' \
+  -O "$MYTHOS_TRANSFER_TMP/SHA256SUMS"
+test -s "$MYTHOS_TRANSFER_TMP/SHA256SUMS"
+```
+
+Define esta función en la misma terminal. Exige que el nombre figure en
+`SHA256SUMS`, valida el hash y la estructura del tar, lo extrae conservando las
+rutas relativas `data/...` o `models/...`, y elimina únicamente la copia
+temporal que continúa respaldada en Drive:
+
+```bash
+set -euo pipefail
+
+restore_bundle() {
+  local archive="$1"
+  local drive_url="$2"
+  local expected
+
+  gdown --continue "$drive_url" -O "$MYTHOS_TRANSFER_TMP/$archive"
+  expected="$(awk -v name="$archive" '$2 == name {print $1}' \
+    "$MYTHOS_TRANSFER_TMP/SHA256SUMS")"
+  test -n "$expected"
+  printf '%s  %s\n' "$expected" "$MYTHOS_TRANSFER_TMP/$archive" \
+    | sha256sum -c -
+  tar -tf "$MYTHOS_TRANSFER_TMP/$archive" >/dev/null
+  tar -xf "$MYTHOS_TRANSFER_TMP/$archive" -C "$MYTHOS_PROJECT_DIR"
+  rm -f "$MYTHOS_TRANSFER_TMP/$archive"
+  df -h "$MYTHOS_TRANSFER_TMP" "$MYTHOS_PROJECT_DIR"
+}
+```
+
+Ejecuta una llamada por archivo, sustituyendo cada marcador por su enlace
+individual de Drive:
+
+```bash
+restore_bundle coco-person-2017-v1.tar \
+  'TU_URL_DRIVE_COCO'
+restore_bundle open-images-editor-source-v1.tar \
+  'TU_URL_DRIVE_OPEN_IMAGES_SOURCE'
+restore_bundle open-images-editor-cutouts-v1.tar \
+  'TU_URL_DRIVE_OPEN_IMAGES_CUTOUTS'
+restore_bundle monet2photo-v1.tar \
+  'TU_URL_DRIVE_MONET'
+restore_bundle segformer-b0-ade512-v1.tar \
+  'TU_URL_DRIVE_SEGFORMER'
+```
+
+No uses `sudo`, no extraigas en `/` y no cambies `MYTHOS_PROJECT_DIR`: los tar
+fueron construidos para caer exactamente bajo `/workspace/MythosLight`. Verifica
+la restauración antes de continuar:
+
+```bash
+test -f data/sources/coco/annotations/person_keypoints_train2017.json
+test -f data/sources/open-images/plans/train/subset-plan.json
+test -d data/sources/open-images/images/train
+test -d data/sources/open-images-cutouts/train
+test -d data/cyclegan/monet2photo/trainA
+test -f models/segformer-b0-ade-512/model.safetensors
+du -sh data/sources/coco data/sources/open-images \
+  data/sources/open-images-cutouts data/cyclegan/monet2photo \
+  models/segformer-b0-ade-512
+```
+
+Cuando todo exista, elimina sólo el manifiesto temporal y continúa:
+
+```bash
+rm -f "$MYTHOS_TRANSFER_TMP/SHA256SUMS"
+rmdir "$MYTHOS_TRANSFER_TMP" 2>/dev/null || true
+bash scripts/bootstrap_vast.sh
+```
+
+El bootstrap volverá a comprobar CUDA, dependencias, integridad funcional e
+inferencia de SegFormer. Tener los archivos presentes no sustituye esas pruebas.
+
+Si no utilizaste Drive, ejecuta directamente el bootstrap:
 
 ```bash
 bash scripts/bootstrap_vast.sh
@@ -161,7 +357,7 @@ Este script:
 - exige que CUDA esté visible;
 - instala `.[gpu,evaluation,dev]`, que deliberadamente no declara torch;
 - ejecuta `pip check`, pruebas, Ruff y mypy;
-- descarga SegFormer y realiza inferencia;
+- reutiliza SegFormer restaurado o lo descarga si falta, y realiza inferencia;
 - ejecuta una multiplicación real en CUDA;
 - exige por defecto ≥20 GiB de VRAM y ≥80 GiB libres;
 - guarda `artifacts/environment/vast-preflight.json` con GPU, driver, CUDA,
@@ -185,6 +381,15 @@ Si falla, no empieces el entrenamiento. Corrige primero plantilla, driver,
 espacio o modelo.
 
 ## 3. Preparar las fuentes
+
+Si completaste 2.1, **omite 3.1 y 3.2**: COCO, Open Images y sus cutouts ya
+están restaurados. Empieza en 3.3 para reconstruir los enlaces de estilo y crear
+los manifiestos en `/workspace/MythosLight`. Esto es obligatorio porque los
+manifiestos task-aware contienen rutas absolutas y no deben copiarse desde la
+máquina local.
+
+Las subsecciones 3.1 y 3.2 se conservan como procedimiento de descarga directa
+y como receta para preparar los paquetes en la máquina local.
 
 ### Estructura final esperada
 
@@ -768,6 +973,7 @@ No empieza el entrenamiento principal hasta que todos sean verdaderos:
 - [ ] Commit remoto y SHA registrados.
 - [ ] Instancia on-demand, duración y precio revisados.
 - [ ] Disco ≥250 GiB y backup externo definido.
+- [ ] Paquetes Drive restaurados y todos los SHA-256 verificados.
 - [ ] `bootstrap_vast.sh` finaliza sin errores.
 - [ ] Preflight final devuelve `ready=true`.
 - [ ] COCO train/val y keypoints presentes.
