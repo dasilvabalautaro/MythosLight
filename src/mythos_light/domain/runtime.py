@@ -1,0 +1,55 @@
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from pathlib import Path
+
+from mythos_light.domain.models import (
+    CycleGanTrainingConfig,
+    CycleGanTrainingResult,
+    EditTaskTrainingConfig,
+    EditTaskTrainingResult,
+    FashionTrainingConfig,
+    ImageToImageCheckResult,
+    RuntimeCheckResult,
+    TrainingResult,
+)
+
+
+class ModelRuntime(ABC):
+    """Puerto para ejecutar un modelo sin acoplar la aplicación a PyTorch."""
+
+    @abstractmethod
+    def check(self, model_path: Path, image_size: int) -> RuntimeCheckResult:
+        """Carga el modelo y completa una inferencia sintética."""
+
+
+class ImageToImageRuntime(ABC):
+    """Puerto para comprobar la arquitectura generativa adaptada."""
+
+    @abstractmethod
+    def check(self, model_path: Path, image_size: int) -> ImageToImageCheckResult:
+        """Construye el modelo adaptado y ejecuta un pase image-to-image."""
+
+
+class ImageToImageTrainingEngine(ABC):
+    """Puerto para entrenar y evaluar sin acoplar el caso de uso a PyTorch."""
+
+    @abstractmethod
+    def train(self, config: FashionTrainingConfig) -> TrainingResult:
+        """Entrena, evalúa y persiste el mejor artefacto."""
+
+
+class CycleGanTrainingEngine(ABC):
+    """Puerto para entrenar la traducción no pareada entre dos dominios."""
+
+    @abstractmethod
+    def train(self, config: CycleGanTrainingConfig) -> CycleGanTrainingResult:
+        """Prepara los dominios, entrena CycleGAN y evalúa consistencia."""
+
+
+class TaskEditTrainingEngine(ABC):
+    """Puerto para entrenar el generador compartido de edición enmascarada."""
+
+    @abstractmethod
+    def train(self, config: EditTaskTrainingConfig) -> EditTaskTrainingResult:
+        """Entrena y evalúa las tres tareas sobre targets conocidos."""

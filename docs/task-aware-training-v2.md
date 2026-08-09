@@ -1,0 +1,111 @@
+# Dataset y entrenamiento orientados a tareas v2
+
+## Estado
+
+La primera línea entrenable para las tres operaciones ya está implementada. Es
+una base supervisada y reproducible; todavía no es el entrenamiento fotográfico
+final ni integra el adversario CycleGAN en el mismo loop.
+
+## Contrato técnico de muestra
+
+Cada elemento que entrega `TaskAwareEditDataset` contiene tensores:
+
+```text
+source_image     (3,H,W) float [0,1]
+edit_mask        (1,H,W) float {0,1}
+task_id          ()      long: 0=inpaint, 1=remove, 2=replace
+condition_image  (3,H,W) referencia del objeto nuevo o ceros
+style_image      (3,H,W) referencia impresionista de Monet
+target_image     (3,H,W) ground truth conocido
+```
+
+Las recetas se guardan en `task-manifest.json`, con rutas de procedencia y seed
+por muestra. Las imágenes originales no se duplican.
+
+## Derivación de las tareas
+
+- **Inpainting:** `target` es una imagen real; la entrada oculta una máscara
+  rectangular/de pincel reproducible.
+- **Eliminación:** se parte de una escena limpia, se añade un recorte y la escena
+  original queda como target conocido.
+- **Reemplazo:** se compone un objeto A en la entrada y un objeto B en el target;
+  B también se entrega como condición.
+
+Los objetos deben ser PNG RGBA con fondo transparente. Para producción, los
+recortes deben derivarse de máscaras de segmentación de Open Images u otra
+fuente con procedencia verificable. Las fotografías rectangulares sin máscara no
+se aceptan como recortes porque introducirían el fondo del donante.
+
+## Preparación
+
+```bash
+mythos-light prepare-edit-tasks \
+  --source-dataset data/cyclegan/photographic_editor_v1 \
+  --cutout-train-dir data/sources/open-images-cutouts/train \
+  --cutout-test-dir data/sources/open-images-cutouts/test \
+  --train-samples-per-task 1000 \
+  --eval-samples-per-task 100
+```
+
+El comando valida los cuatro splits del dataset compuesto, exige al menos dos
+recortes válidos por split y crea por defecto:
+
+```text
+data/edit_tasks/editor_tasks_v2/task-manifest.json
+```
+
+## Generador condicionado
+
+`TaskConditionedSegformerGenerator` recibe imagen, máscara, tarea, referencia de
+objeto y referencia de estilo. SegFormer procesa la imagen con el área editada
+oculta, por lo que no tiene acceso accidental al target. Un embedding de tarea y
+dos encoders de condición se fusionan con la rama U-Net/ResNet.
+
+La composición final es estricta:
+
+```text
+salida = entrada × (1 − máscara) + región_generada × máscara
+```
+
+Por construcción, el error máximo fuera de la máscara es cero.
+
+## Entrenamiento base
+
+```bash
+mythos-light train-edit-tasks \
+  --manifest data/edit_tasks/editor_tasks_v2/task-manifest.json \
+  --image-size 128 \
+  --epochs 1 \
+  --batch-size 2
+```
+
+La pérdida actual combina MAE dentro de la máscara, SSIM enmascarado y una
+penalización fuera de máscara. También compara media, desviación y matriz de
+Gram entre la región generada y la referencia Monet; su peso se controla con
+`--style-weight` y se registra como `style_distance`. Registra MAE separado para
+inpainting, eliminación y reemplazo, y guarda:
+
+- `task-editor.safetensors`;
+- `evaluation-samples.png` con seis columnas;
+- `training-metrics.json`.
+
+## Verificación local
+
+Un pase real forward + backward con SegFormer-B0, entrada 64×64 y el encoder
+congelado completó en CPU en aproximadamente 0.144 s. La salida fue `(1,3,64,64)`
+y el error máximo fuera de máscara fue exactamente `0.0`. La configuración
+compacta usada en esa comprobación tenía 293 723 parámetros entrenables.
+
+## Límites actuales y siguiente iteración
+
+- La referencia Monet ya llega al generador y tiene una pérdida explícita, pero
+  las estadísticas RGB todavía representan pinceladas de forma limitada.
+- El trainer v2 es supervisado; el adversario local/global y la regularización
+  CycleGAN siguen pendientes de integración.
+- Las composiciones sintéticas validan geometría y flujo de datos, pero necesitan
+  armonización de color, escala, iluminación y bordes para calidad fotográfica.
+- Faltan métricas perceptuales y evaluación semántica por tarea.
+
+La siguiente iteración debe añadir discriminadores condicionados por tarea y
+máscara, pérdida perceptual multiescala y un preprocesador de segmentaciones de
+Open Images a recortes RGBA.

@@ -1,0 +1,62 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mythos-light"
+version = "0.1.0"
+description = "Base limpia para un editor de imágenes guiado por segmentación SegFormer."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "huggingface-hub>=0.27,<2",
+]
+
+[project.optional-dependencies]
+inference = [
+  "numpy>=1.26,<2",
+  "pillow>=10,<13",
+  "safetensors>=0.4,<1",
+  # 2.2.2 es el último wheel publicado para macOS Intel/Python 3.12.
+  "torch==2.2.2",
+  "transformers>=4.47,<5",
+]
+training = [
+  # Versión emparejada con PyTorch 2.2.2 para macOS Intel.
+  "torchvision==0.17.2",
+]
+# Vast.ai: la plantilla PyTorch aporta torch/torchvision emparejados con CUDA.
+# Este extra instala sólo las dependencias de la aplicación y no sustituye ese runtime.
+gpu = [
+  "numpy>=1.26,<2",
+  "pillow>=10,<13",
+  "safetensors>=0.4,<1",
+  "transformers>=4.47,<5",
+]
+dev = [
+  "mypy>=1.13,<2",
+  "pytest>=8.3,<10",
+  "ruff>=0.8,<1",
+]
+
+[project.scripts]
+mythos-light = "mythos_light.presentation.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mythos_light"]
+
+[tool.pytest.ini_options]
+addopts = "-q"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+packages = ["mythos_light"]

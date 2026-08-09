@@ -1,0 +1,92 @@
+import json
+from pathlib import Path
+
+import pytest
+from PIL import Image, ImageDraw
+
+from mythos_light.domain.models import EditTask, EditTaskDatasetConfig
+from mythos_light.infrastructure.edit_task_dataset import (
+    EditTaskManifestRepository,
+    FreeFormMaskGenerator,
+    TaskAwareEditDataset,
+)
+
+torch = pytest.importorskip("torch")
+
+
+def _rgb(path: Path, color: tuple[int, int, int]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (80, 60), color).save(path)
+
+
+def _cutout(path: Path, color: tuple[int, int, int], ellipse: bool) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image = Image.new("RGBA", (32, 24), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    shape = (4, 3, 28, 21)
+    if ellipse:
+        draw.ellipse(shape, fill=(*color, 255))
+    else:
+        draw.rectangle(shape, fill=(*color, 255))
+    image.save(path)
+
+
+def _source_dataset(root: Path) -> Path:
+    for split, color in (
+        ("trainA", (50, 80, 100)),
+        ("trainB", (100, 50, 80)),
+        ("testA", (70, 90, 110)),
+        ("testB", (110, 70, 90)),
+    ):
+        _rgb(root / split / "sample.png", color)
+    return root
+
+
+def test_task_manifest_and_loader_cover_all_three_tasks(tmp_path: Path) -> None:
+    source = _source_dataset(tmp_path / "source")
+    cutout_train = tmp_path / "cutout-train"
+    cutout_test = tmp_path / "cutout-test"
+    for directory in (cutout_train, cutout_test):
+        _cutout(directory / "one.png", (255, 0, 0), ellipse=False)
+        _cutout(directory / "two.png", (0, 255, 0), ellipse=True)
+    artifact = EditTaskManifestRepository().prepare(
+        EditTaskDatasetConfig(
+            source_dataset_path=source,
+            cutout_train_directory=cutout_train,
+            cutout_test_directory=cutout_test,
+            output_directory=tmp_path / "tasks",
+            train_samples_per_task=2,
+            eval_samples_per_task=1,
+        )
+    )
+
+    manifest = json.loads(artifact.manifest_path.read_text())
+    assert len(manifest["records"]["train"]) == 6
+    assert {record["task"] for record in manifest["records"]["train"]} == {0, 1, 2}
+    dataset = TaskAwareEditDataset(artifact.manifest_path, "train", image_size=64)
+    samples = [dataset[index] for index in range(len(dataset))]
+    assert {int(sample["task_id"]) for sample in samples} == {
+        int(EditTask.INPAINT),
+        int(EditTask.REMOVE),
+        int(EditTask.REPLACE),
+    }
+    for sample in samples:
+        assert sample["source_image"].shape == (3, 64, 64)
+        assert sample["edit_mask"].shape == (1, 64, 64)
+        assert sample["target_image"].shape == (3, 64, 64)
+        outside = 1.0 - sample["edit_mask"]
+        assert torch.allclose(
+            sample["source_image"] * outside,
+            sample["target_image"] * outside,
+            atol=2 / 255,
+        )
+
+
+def test_free_form_masks_are_reproducible_and_non_empty() -> None:
+    generator = FreeFormMaskGenerator()
+
+    first = generator.generate(64, 123)
+    second = generator.generate(64, 123)
+
+    assert torch.equal(first, second)
+    assert 0.05 < float(first.mean()) < 0.8

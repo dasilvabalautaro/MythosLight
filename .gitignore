@@ -1,0 +1,59 @@
+# Sistema operativo y editores
+.DS_Store
+.AppleDouble
+.LSOverride
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Python
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+dist/
+build/
+*.egg-info/
+.ipynb_checkpoints/
+
+# Variables privadas, credenciales y logs
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.log
+
+# Datos, pesos y resultados: se regeneran o restauran fuera de Git
+data/
+models/
+artifacts/
+checkpoints/
+runs/
+wandb/
+lightning_logs/
+mlruns/
+
+# Pesos y exportaciones que no deben aparecer fuera de las carpetas anteriores
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.onnx
+
+# Descargas y archivos comprimidos de datasets
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+
