@@ -38,6 +38,39 @@ se aceptan como recortes porque introducirían el fondo del donante.
 
 ## Preparación
 
+Las segmentaciones binarias oficiales de Open Images V7 se convierten primero
+en PNG RGBA. El conversor adapta la máscara al tamaño de la fotografía con
+interpolación nearest-neighbor, recorta por el contorno real y conserva MID,
+BoxID, IoU estimado, caja, licencia, autor y URL cuando se entregan los CSV de
+metadata:
+
+```bash
+mythos-light prepare-open-images-cutouts \
+  --split train \
+  --images-dir data/sources/open-images/images/train \
+  --masks-dir data/sources/open-images/masks/train \
+  --annotations-csv data/sources/open-images/annotations/train-masks-data.csv \
+  --class-descriptions-csv data/sources/open-images/class-descriptions-boxable.csv \
+  --image-metadata-csv data/sources/open-images/train-images-with-rotation.csv \
+  --max-cutouts 10000
+
+mythos-light prepare-open-images-cutouts \
+  --split validation \
+  --images-dir data/sources/open-images/images/validation \
+  --masks-dir data/sources/open-images/masks/validation \
+  --annotations-csv data/sources/open-images/annotations/validation-masks-data.csv \
+  --class-descriptions-csv data/sources/open-images/class-descriptions-boxable.csv \
+  --image-metadata-csv data/sources/open-images/validation-images-with-rotation.csv \
+  --max-cutouts 1000
+```
+
+`--label /m/...` puede repetirse para limitar el inventario a categorías de
+objetos útiles. Sin ese argumento se conservan todas las clases segmentadas.
+Cada split genera su propio `cutout-manifest.json`; un destino existente no se
+sobrescribe silenciosamente.
+
+Después se construyen las recetas de edición:
+
 ```bash
 mythos-light prepare-edit-tasks \
   --source-dataset data/cyclegan/photographic_editor_v1 \
@@ -106,6 +139,7 @@ compacta usada en esa comprobación tenía 293 723 parámetros entrenables.
   armonización de color, escala, iluminación y bordes para calidad fotográfica.
 - Faltan métricas perceptuales y evaluación semántica por tarea.
 
-La siguiente iteración debe añadir discriminadores condicionados por tarea y
-máscara, pérdida perceptual multiescala y un preprocesador de segmentaciones de
-Open Images a recortes RGBA.
+El preprocesador de segmentaciones Open Images a recortes RGBA ya está
+implementado. La siguiente iteración debe añadir discriminadores condicionados
+por tarea y máscara, pérdida perceptual multiescala y armonización de las
+composiciones sintéticas.

@@ -137,6 +137,16 @@ máscara y tarea. Consulta [dataset y entrenamiento v2](docs/task-aware-training
 para preparar recortes RGBA, generar el manifiesto y ejecutar el entrenamiento
 supervisado inicial.
 
+Las máscaras de instancia de Open Images se convierten sin fondo rectangular:
+
+```bash
+mythos-light prepare-open-images-cutouts \
+  --split train \
+  --images-dir data/sources/open-images/images/train \
+  --masks-dir data/sources/open-images/masks/train \
+  --annotations-csv data/sources/open-images/annotations/train-masks-data.csv
+```
+
 Después de preparar las fuentes, el entrenamiento predeterminado ejecuta:
 
 ```bash

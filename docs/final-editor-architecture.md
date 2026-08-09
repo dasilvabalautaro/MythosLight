@@ -76,6 +76,12 @@ contenido —rostros— y no un estilo pictórico controlado.
   canalización, pero su brecha con la fotografía real impide considerarlo un
   dataset final. [Repositorio oficial](https://github.com/zalandoresearch/fashion-mnist).
 
+Para las tareas enmascaradas no basta una fotografía rectangular del objeto.
+`prepare-open-images-cutouts` consume `masks_data.csv`, las máscaras PNG
+binarias y las fotografías correspondientes; produce recortes RGBA y un
+manifiesto de procedencia. El procedimiento completo está en
+[dataset y entrenamiento v2](task-aware-training-v2.md).
+
 ## Preparación reproducible
 
 Ejemplo de fuentes locales:

@@ -11,6 +11,8 @@ from mythos_light.domain.models import (
     EditTaskDatasetConfig,
     ModelArtifact,
     ModelSpec,
+    OpenImagesCutoutArtifact,
+    OpenImagesCutoutConfig,
     StyleDatasetArtifact,
 )
 
@@ -53,3 +55,11 @@ class StyleDatasetRepository(ABC):
     @abstractmethod
     def prepare(self, data_directory: Path, preset: str) -> StyleDatasetArtifact:
         """Materializa o valida el preset y devuelve sus splits artísticos."""
+
+
+class OpenImagesCutoutRepository(ABC):
+    """Puerto para convertir segmentaciones de Open Images en objetos RGBA."""
+
+    @abstractmethod
+    def prepare(self, config: OpenImagesCutoutConfig) -> OpenImagesCutoutArtifact:
+        """Extrae recortes y conserva la procedencia por instancia."""

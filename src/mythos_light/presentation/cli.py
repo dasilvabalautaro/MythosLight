@@ -19,6 +19,7 @@ from mythos_light.application.prepare_cycle_gan_dataset import (
 )
 from mythos_light.application.prepare_edit_task_dataset import PrepareEditTaskDataset
 from mythos_light.application.prepare_editor_dataset import PrepareEditorDataset
+from mythos_light.application.prepare_open_images_cutouts import PrepareOpenImagesCutouts
 from mythos_light.application.prepare_style_dataset import PrepareStyleDataset
 from mythos_light.application.train_cycle_gan import TrainSemanticCycleGan
 from mythos_light.application.train_edit_tasks import TrainEditTasks
@@ -31,6 +32,7 @@ from mythos_light.domain.models import (
     EditTaskTrainingConfig,
     FashionTrainingConfig,
     ModelSpec,
+    OpenImagesCutoutConfig,
 )
 from mythos_light.infrastructure.huggingface_repository import (
     HuggingFaceModelRepository,
@@ -164,6 +166,33 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     editor_dataset.add_argument("--eval-styles", type=int, default=1_000)
     editor_dataset.add_argument("--min-visible-keypoints", type=int, default=5)
     editor_dataset.add_argument("--seed", type=int, default=42)
+    open_images = subparsers.add_parser(
+        "prepare-open-images-cutouts",
+        help="Convierte segmentaciones Open Images en recortes PNG RGBA.",
+    )
+    open_images.add_argument("--images-dir", type=Path, required=True)
+    open_images.add_argument("--masks-dir", type=Path, required=True)
+    open_images.add_argument("--annotations-csv", type=Path, required=True)
+    open_images.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("data/sources/open-images-cutouts"),
+    )
+    open_images.add_argument(
+        "--split",
+        choices=("train", "validation", "test"),
+        required=True,
+    )
+    open_images.add_argument("--image-metadata-csv", type=Path)
+    open_images.add_argument("--class-descriptions-csv", type=Path)
+    open_images.add_argument(
+        "--label",
+        action="append",
+        default=[],
+        help="MID de clase permitido; puede repetirse. Vacío conserva todas.",
+    )
+    open_images.add_argument("--max-cutouts", type=int, default=10_000)
+    open_images.add_argument("--minimum-mask-pixels", type=int, default=256)
     edit_tasks = subparsers.add_parser(
         "prepare-edit-tasks",
         help="Deriva muestras de inpainting, eliminación y reemplazo.",
@@ -542,6 +571,49 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "path": str(task_dataset.path),
                     "manifest": str(task_dataset.manifest_path),
                     "splits": [asdict(split) for split in task_dataset.splits],
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    if arguments.command == "prepare-open-images-cutouts":
+        from mythos_light.infrastructure.open_images_cutouts import (
+            OpenImagesSegmentationCutoutRepository,
+        )
+
+        prepare_cutouts = PrepareOpenImagesCutouts(
+            OpenImagesSegmentationCutoutRepository()
+        )
+        try:
+            cutouts = prepare_cutouts.execute(
+                OpenImagesCutoutConfig(
+                    images_directory=arguments.images_dir,
+                    masks_directory=arguments.masks_dir,
+                    annotations_csv=arguments.annotations_csv,
+                    output_directory=arguments.output_dir,
+                    split=arguments.split,
+                    image_metadata_csv=arguments.image_metadata_csv,
+                    class_descriptions_csv=arguments.class_descriptions_csv,
+                    labels=tuple(arguments.label),
+                    max_cutouts=arguments.max_cutouts,
+                    minimum_mask_pixels=arguments.minimum_mask_pixels,
+                )
+            )
+        except (RuntimeError, ValueError, OSError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        print(
+            json.dumps(
+                {
+                    "status": "ready",
+                    "split": cutouts.split,
+                    "path": str(cutouts.path),
+                    "manifest": str(cutouts.manifest_path),
+                    "cutouts": cutouts.cutouts,
+                    "missing_images": cutouts.missing_images,
+                    "missing_masks": cutouts.missing_masks,
+                    "rejected_masks": cutouts.rejected_masks,
                 },
                 indent=2,
             )

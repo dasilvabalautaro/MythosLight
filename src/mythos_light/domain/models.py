@@ -336,3 +336,40 @@ class StyleDatasetArtifact:
     train_images: int
     test_images: int
     source_dataset: str
+
+
+@dataclass(frozen=True, slots=True)
+class OpenImagesCutoutConfig:
+    """Conversión auditable de máscaras Open Images a objetos RGBA."""
+
+    images_directory: Path
+    masks_directory: Path
+    annotations_csv: Path
+    output_directory: Path
+    split: str
+    image_metadata_csv: Path | None = None
+    class_descriptions_csv: Path | None = None
+    labels: tuple[str, ...] = ()
+    max_cutouts: int = 10_000
+    minimum_mask_pixels: int = 256
+
+    def __post_init__(self) -> None:
+        if self.split not in {"train", "validation", "test"}:
+            raise ValueError("split debe ser 'train', 'validation' o 'test'.")
+        if self.max_cutouts <= 0:
+            raise ValueError("max_cutouts debe ser positivo.")
+        if self.minimum_mask_pixels <= 0:
+            raise ValueError("minimum_mask_pixels debe ser positivo.")
+        if any(not label.strip() for label in self.labels):
+            raise ValueError("Los labels de Open Images no pueden estar vacíos.")
+
+
+@dataclass(frozen=True, slots=True)
+class OpenImagesCutoutArtifact:
+    split: str
+    path: Path
+    manifest_path: Path
+    cutouts: int
+    missing_images: int
+    missing_masks: int
+    rejected_masks: int
