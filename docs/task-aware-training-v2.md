@@ -213,9 +213,12 @@ pesos, optimizadores, época e historial en pruebas automatizadas.
   añade todavía porque podría premiar cambios fuera de la región solicitada.
 - Las composiciones sintéticas validan geometría y flujo de datos, pero necesitan
   armonización de color, escala, iluminación y bordes para calidad fotográfica.
-- Faltan métricas perceptuales y evaluación semántica por tarea.
+- Los targets sintéticos conocidos permiten regresión objetiva, pero no
+  sustituyen la revisión de realismo sobre fotografías reales.
 
 El preprocesador Open Images, perceptual multiescala, armonización, reanudación,
 evaluación avanzada y muestreo balanceado ya están implementados. La siguiente
-iteración debe añadir evaluación humana estructurada, intervalos de confianza y
-un conjunto de regresión visual congelado.
+iteración ya añade [evaluación humana estructurada, intervalos de confianza y
+un conjunto de regresión visual congelado](visual-regression-and-human-evaluation.md).
+El siguiente salto de calidad debe ejecutar esta batería sobre un entrenamiento
+GPU serio y analizar fallos por tarea, clase de objeto y perfil de persona.

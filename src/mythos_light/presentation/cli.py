@@ -14,6 +14,7 @@ from mythos_light.application.check_image_to_image import (
 from mythos_light.application.check_model import CheckModel, CheckModelCommand
 from mythos_light.application.download_model import DownloadModel, DownloadModelCommand
 from mythos_light.application.evaluate_edit_tasks import EvaluateEditTasks
+from mythos_light.application.evaluate_visual_regression import EvaluateVisualRegression
 from mythos_light.application.prepare_cycle_gan_dataset import (
     PrepareCycleGanDataset,
     PrepareCycleGanDatasetCommand,
@@ -22,6 +23,9 @@ from mythos_light.application.prepare_edit_task_dataset import PrepareEditTaskDa
 from mythos_light.application.prepare_editor_dataset import PrepareEditorDataset
 from mythos_light.application.prepare_open_images_cutouts import PrepareOpenImagesCutouts
 from mythos_light.application.prepare_style_dataset import PrepareStyleDataset
+from mythos_light.application.prepare_visual_regression_suite import (
+    PrepareVisualRegressionSuite,
+)
 from mythos_light.application.train_cycle_gan import TrainSemanticCycleGan
 from mythos_light.application.train_edit_tasks import TrainEditTasks
 from mythos_light.application.train_fashion_mnist import TrainFashionMnist
@@ -35,6 +39,8 @@ from mythos_light.domain.models import (
     FashionTrainingConfig,
     ModelSpec,
     OpenImagesCutoutConfig,
+    VisualRegressionEvaluationConfig,
+    VisualRegressionSuiteConfig,
 )
 from mythos_light.infrastructure.huggingface_repository import (
     HuggingFaceModelRepository,
@@ -280,6 +286,48 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     evaluate_tasks.add_argument("--pose-metrics", action="store_true")
     evaluate_tasks.add_argument("--kid-subset-size", type=int, default=50)
     evaluate_tasks.add_argument("--pose-score-threshold", type=float, default=0.7)
+    regression_suite = subparsers.add_parser(
+        "prepare-regression-suite",
+        help="Congela casos visuales balanceados y hashes de sus insumos.",
+    )
+    regression_suite.add_argument(
+        "--manifest",
+        type=Path,
+        default=Path("data/edit_tasks/editor_tasks_v2/task-manifest.json"),
+    )
+    regression_suite.add_argument(
+        "--output-dir", type=Path, default=Path("data/regression")
+    )
+    regression_suite.add_argument("--suite-name", default="editor-regression-v1")
+    regression_suite.add_argument("--samples-per-task", type=int, default=20)
+    regression_suite.add_argument("--seed", type=int, default=42)
+    regression_evaluation = subparsers.add_parser(
+        "evaluate-regression-suite",
+        help="Genera predicciones, compara baseline y prepara revisión humana ciega.",
+    )
+    regression_evaluation.add_argument(
+        "--model-path", type=Path, default=settings.model_directory
+    )
+    regression_evaluation.add_argument(
+        "--checkpoint",
+        type=Path,
+        default=Path("artifacts/edit-tasks/task-editor.safetensors"),
+    )
+    regression_evaluation.add_argument(
+        "--suite-manifest",
+        type=Path,
+        default=Path("data/regression/editor-regression-v1/regression-manifest.json"),
+    )
+    regression_evaluation.add_argument(
+        "--output-dir", type=Path, default=Path("artifacts/regression/current")
+    )
+    regression_evaluation.add_argument("--baseline-dir", type=Path)
+    regression_evaluation.add_argument("--initialize-baseline", action="store_true")
+    regression_evaluation.add_argument("--maximum-baseline-mae", type=float)
+    regression_evaluation.add_argument("--image-size", type=int, default=256)
+    regression_evaluation.add_argument("--batch-size", type=int, default=4)
+    regression_evaluation.add_argument("--review-seed", type=int, default=42)
+    regression_evaluation.add_argument("--bootstrap-resamples", type=int, default=1000)
     style_dataset = subparsers.add_parser(
         "prepare-style-dataset",
         help="Prepara y audita un preset artístico específico.",
@@ -758,6 +806,88 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "device": evaluation.device,
                     "metrics": str(evaluation.metrics_path),
                     "results": asdict(evaluation.metrics),
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    if arguments.command == "prepare-regression-suite":
+        from mythos_light.infrastructure.visual_regression_suite import (
+            HashedVisualRegressionSuiteRepository,
+        )
+
+        prepare_regression = PrepareVisualRegressionSuite(
+            HashedVisualRegressionSuiteRepository()
+        )
+        try:
+            suite = prepare_regression.execute(
+                VisualRegressionSuiteConfig(
+                    manifest_path=arguments.manifest,
+                    output_directory=arguments.output_dir,
+                    suite_name=arguments.suite_name,
+                    samples_per_task=arguments.samples_per_task,
+                    seed=arguments.seed,
+                )
+            )
+        except (RuntimeError, ValueError, OSError, KeyError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        print(
+            json.dumps(
+                {
+                    "status": "frozen",
+                    "suite": suite.name,
+                    "manifest": str(suite.manifest_path),
+                    "fingerprint": suite.fingerprint,
+                    "samples": suite.samples,
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    if arguments.command == "evaluate-regression-suite":
+        from mythos_light.infrastructure.visual_regression_evaluation import (
+            SegformerVisualRegressionEvaluationEngine,
+        )
+
+        evaluate_regression = EvaluateVisualRegression(
+            SegformerVisualRegressionEvaluationEngine()
+        )
+        try:
+            regression = evaluate_regression.execute(
+                VisualRegressionEvaluationConfig(
+                    model_path=arguments.model_path,
+                    checkpoint_path=arguments.checkpoint,
+                    suite_manifest_path=arguments.suite_manifest,
+                    output_directory=arguments.output_dir,
+                    image_size=arguments.image_size,
+                    batch_size=arguments.batch_size,
+                    baseline_directory=arguments.baseline_dir,
+                    initialize_baseline=arguments.initialize_baseline,
+                    maximum_baseline_mae=arguments.maximum_baseline_mae,
+                    review_seed=arguments.review_seed,
+                    bootstrap_resamples=arguments.bootstrap_resamples,
+                )
+            )
+        except (RuntimeError, ValueError, OSError, KeyError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        print(
+            json.dumps(
+                {
+                    "status": "evaluated",
+                    "device": regression.device,
+                    "samples": regression.samples,
+                    "suite_fingerprint": regression.suite_fingerprint,
+                    "results": str(regression.results_path),
+                    "comparisons": str(regression.comparisons_directory),
+                    "human_review": str(regression.review_directory),
+                    "review_mapping": str(regression.review_mapping_path),
+                    "baseline_mean_mae": regression.baseline_mean_mae,
+                    "baseline_max_mae": regression.baseline_max_mae,
+                    "passed": regression.passed,
                 },
                 indent=2,
             )

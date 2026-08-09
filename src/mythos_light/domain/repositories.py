@@ -14,6 +14,8 @@ from mythos_light.domain.models import (
     OpenImagesCutoutArtifact,
     OpenImagesCutoutConfig,
     StyleDatasetArtifact,
+    VisualRegressionSuiteArtifact,
+    VisualRegressionSuiteConfig,
 )
 
 
@@ -63,3 +65,13 @@ class OpenImagesCutoutRepository(ABC):
     @abstractmethod
     def prepare(self, config: OpenImagesCutoutConfig) -> OpenImagesCutoutArtifact:
         """Extrae recortes y conserva la procedencia por instancia."""
+
+
+class VisualRegressionSuiteRepository(ABC):
+    """Puerto para congelar un subconjunto visual reproducible."""
+
+    @abstractmethod
+    def prepare(
+        self, config: VisualRegressionSuiteConfig
+    ) -> VisualRegressionSuiteArtifact:
+        """Selecciona casos balanceados y registra hashes de sus insumos."""

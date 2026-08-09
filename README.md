@@ -157,6 +157,11 @@ La [evaluación avanzada](docs/advanced-evaluation.md) añade mIoU semántico de
 de la máscara y, opcionalmente, LPIPS/FID/KID y preservación de pose. El muestreo
 de entrenamiento queda balanceado por tarea y clase Open Images.
 
+La [regresión visual y evaluación humana](docs/visual-regression-and-human-evaluation.md)
+congela casos balanceados con hashes, compara checkpoints contra una línea base,
+calcula intervalos bootstrap y genera un paquete ciego de puntuación. Es un
+instrumento de desarrollo separado de cualquier contrato futuro de inferencia.
+
 Después de preparar las fuentes, el entrenamiento predeterminado ejecuta:
 
 ```bash

@@ -422,3 +422,54 @@ class EditTaskEvaluationResult:
     device: str
     metrics_path: Path
     metrics: EditTaskEvaluationMetrics
+
+
+@dataclass(frozen=True, slots=True)
+class VisualRegressionSuiteConfig:
+    """Selección inmutable y auditable del split de prueba."""
+
+    manifest_path: Path
+    output_directory: Path
+    suite_name: str = "editor-regression-v1"
+    samples_per_task: int = 20
+    seed: int = 42
+
+
+@dataclass(frozen=True, slots=True)
+class VisualRegressionSuiteArtifact:
+    name: str
+    path: Path
+    manifest_path: Path
+    fingerprint: str
+    samples: int
+
+
+@dataclass(frozen=True, slots=True)
+class VisualRegressionEvaluationConfig:
+    model_path: Path
+    checkpoint_path: Path
+    suite_manifest_path: Path
+    output_directory: Path
+    image_size: int = 256
+    batch_size: int = 4
+    baseline_directory: Path | None = None
+    initialize_baseline: bool = False
+    maximum_baseline_mae: float | None = None
+    review_seed: int = 42
+    bootstrap_resamples: int = 1_000
+
+
+@dataclass(frozen=True, slots=True)
+class VisualRegressionEvaluationResult:
+    device: str
+    results_path: Path
+    predictions_directory: Path
+    comparisons_directory: Path
+    review_directory: Path
+    review_csv_path: Path
+    review_mapping_path: Path
+    samples: int
+    suite_fingerprint: str
+    baseline_mean_mae: float | None
+    baseline_max_mae: float | None
+    passed: bool | None

@@ -14,6 +14,8 @@ from mythos_light.domain.models import (
     ImageToImageCheckResult,
     RuntimeCheckResult,
     TrainingResult,
+    VisualRegressionEvaluationConfig,
+    VisualRegressionEvaluationResult,
 )
 
 
@@ -63,3 +65,13 @@ class TaskEditEvaluationEngine(ABC):
     @abstractmethod
     def evaluate(self, config: EditTaskEvaluationConfig) -> EditTaskEvaluationResult:
         """Evalúa un checkpoint sobre el split de test sin modificarlo."""
+
+
+class VisualRegressionEvaluationEngine(ABC):
+    """Puerto para materializar predicciones y compararlas con una línea base."""
+
+    @abstractmethod
+    def evaluate(
+        self, config: VisualRegressionEvaluationConfig
+    ) -> VisualRegressionEvaluationResult:
+        """Evalúa un checkpoint sin modificar el conjunto congelado."""
