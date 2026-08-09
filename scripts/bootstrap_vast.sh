@@ -9,12 +9,13 @@ if [[ ! -f "$PROJECT_DIR/pyproject.toml" ]]; then
 fi
 
 cd "$PROJECT_DIR"
+source scripts/vast_env.sh
 
 python - <<'PY'
 try:
     import torch
     import torchvision
-except ImportError as error:
+except (ImportError, RuntimeError, OSError) as error:
     raise SystemExit(
         "PyTorch/torchvision no están instalados. Usa la plantilla PyTorch de Vast.ai."
     ) from error
@@ -32,7 +33,10 @@ print(f"VRAM: {torch.cuda.get_device_properties(0).total_memory / 2**30:.1f} GiB
 PY
 
 python -m pip install --upgrade pip
-python -m pip install -e '.[gpu,dev]'
+python -m pip install -e '.[gpu,evaluation,dev]'
+
+# La instalación del proyecto no debe reemplazar el runtime CUDA de la plantilla.
+python -m pip check
 
 mythos-light download-model
 mythos-light check-model --image-size 128
@@ -40,5 +44,9 @@ mythos-light check-model --image-size 128
 pytest
 ruff check .
 mypy src
+
+python scripts/preflight_vast.py \
+  --min-vram-gib "${MYTHOS_MIN_VRAM_GIB:-20}" \
+  --min-free-disk-gib "${MYTHOS_MIN_FREE_DISK_GIB:-80}"
 
 echo "Vast.ai listo: CUDA, dependencias, SegFormer y verificaciones completadas."

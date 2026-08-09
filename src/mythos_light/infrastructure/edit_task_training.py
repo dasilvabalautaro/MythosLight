@@ -73,6 +73,9 @@ class EditTaskObjective(nn.Module):
 
 
 def _masked_stats(image: Tensor, mask: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+    # Las sumas de una imagen 256² pueden desbordar FP16 bajo autocast.
+    image = image.float()
+    mask = mask.float()
     expanded = mask.expand_as(image)
     denominator = expanded.sum(dim=(2, 3)).clamp_min(1.0)
     mean = (image * expanded).sum(dim=(2, 3)) / denominator
@@ -243,8 +246,15 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
     def train(self, config: EditTaskTrainingConfig) -> EditTaskTrainingResult:
         self._seed_everything(config.seed)
         device = self._device_selector.select()
+        if config.require_cuda and not device.startswith("cuda"):
+            raise RuntimeError(
+                "La corrida exige CUDA, pero PyTorch no seleccionó una GPU. "
+                "Se aborta antes de entrenar en CPU."
+            )
+        use_amp = config.mixed_precision and device.startswith("cuda")
+        grad_scaler = torch.cuda.amp.GradScaler(enabled=use_amp)
         config.output_directory.mkdir(parents=True, exist_ok=True)
-        train_loader, eval_loader, loader_generator = self._loaders(config)
+        train_loader, eval_loader, loader_generator = self._loaders(config, device)
         model = TaskConditionedSegformerGenerator.from_pretrained(
             config.model_path,
             freeze_encoder=True,
@@ -298,6 +308,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                 discriminator_optimizer,
                 loader_generator,
                 device,
+                grad_scaler,
             )
         for epoch in range(start_epoch, config.epochs + 1):
             started = perf_counter()
@@ -312,6 +323,8 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                 config.perceptual_weight,
                 config.adversarial_weight,
                 device,
+                grad_scaler,
+                use_amp,
             )
             evaluation = self._evaluate(
                 model,
@@ -321,6 +334,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                 perceptual_objective,
                 config.perceptual_weight,
                 device,
+                use_amp,
             )
             metrics = EditTaskEpochMetrics(
                 epoch=epoch,
@@ -365,6 +379,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                     generator_optimizer,
                     discriminator_optimizer,
                     loader_generator,
+                    grad_scaler,
                 )
         return EditTaskTrainingResult(
             device=device,
@@ -396,6 +411,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
         generator_optimizer: AdamW,
         discriminator_optimizer: Adam,
         loader_generator: torch.Generator,
+        grad_scaler: torch.cuda.amp.GradScaler | None = None,
     ) -> None:
         payload: dict[str, Any] = {
             "schema_version": 1,
@@ -412,6 +428,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                 torch.cuda.get_rng_state_all() if torch.cuda.is_available() else []
             ),
             "loader_generator_state": loader_generator.get_state(),
+            "grad_scaler": grad_scaler.state_dict() if grad_scaler is not None else None,
         }
         temporary = target.with_name(f".{target.name}.tmp")
         torch.save(payload, temporary)
@@ -428,6 +445,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
         discriminator_optimizer: Adam,
         loader_generator: torch.Generator,
         device: str,
+        grad_scaler: torch.cuda.amp.GradScaler | None = None,
     ) -> tuple[int, float, list[EditTaskEpochMetrics]]:
         payload = cast(
             dict[str, Any],
@@ -435,9 +453,11 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
         )
         if payload.get("schema_version") != 1:
             raise ValueError("Versión de estado de entrenamiento no compatible.")
-        if payload.get("signature") != cls._training_signature(config):
+        signature = cast(dict[str, int], payload.get("signature", {}))
+        signature.setdefault("mixed_precision", 0)
+        if signature != cls._training_signature(config):
             raise ValueError(
-                "El estado no coincide con image_size o arquitectura del discriminador."
+                "El estado no coincide con resolución, discriminador, balance o AMP."
             )
         model.load_state_dict(payload["generator"])
         discriminator.load_state_dict(payload["discriminator"])
@@ -451,6 +471,9 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
             ):
                 torch.cuda.set_rng_state(state, device=device_index)
         loader_generator.set_state(cast(Tensor, payload["loader_generator_state"]).cpu())
+        scaler_state = cast(dict[str, Any] | None, payload.get("grad_scaler"))
+        if grad_scaler is not None and scaler_state:
+            grad_scaler.load_state_dict(scaler_state)
         epoch = int(payload["epoch"])
         if epoch >= config.epochs:
             raise ValueError(
@@ -468,11 +491,13 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
             "image_size": config.image_size,
             "discriminator_base_channels": config.discriminator_base_channels,
             "balanced_sampling": int(config.balanced_sampling),
+            "mixed_precision": int(config.mixed_precision),
         }
 
     @staticmethod
     def _loaders(
         config: EditTaskTrainingConfig,
+        device: str = "cpu",
     ) -> tuple[DataLoader[EditBatch], DataLoader[EditBatch], torch.Generator]:
         train = TaskAwareEditDataset(
             config.manifest_path,
@@ -502,20 +527,27 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
             batch_size=config.batch_size,
             shuffle=sampler is None,
             sampler=sampler,
-            num_workers=0,
+            num_workers=config.num_workers,
+            pin_memory=device.startswith("cuda"),
+            persistent_workers=config.num_workers > 0,
             generator=generator,
         )
         eval_loader = DataLoader(
             evaluation,
             batch_size=config.batch_size,
             shuffle=False,
-            num_workers=0,
+            num_workers=config.num_workers,
+            pin_memory=device.startswith("cuda"),
+            persistent_workers=config.num_workers > 0,
         )
         return train_loader, eval_loader, generator
 
     @staticmethod
     def _move(batch: EditBatch, device: str) -> EditBatch:
-        return {name: tensor.to(device) for name, tensor in batch.items()}
+        return {
+            name: tensor.to(device, non_blocking=device.startswith("cuda"))
+            for name, tensor in batch.items()
+        }
 
     def _train_epoch(
         self,
@@ -529,6 +561,8 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
         perceptual_weight: float,
         adversarial_weight: float,
         device: str,
+        grad_scaler: torch.cuda.amp.GradScaler,
+        use_amp: bool,
     ) -> dict[str, float]:
         model.train()
         discriminator.train()
@@ -540,71 +574,80 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
             batch = self._move(raw_batch, device)
             self._set_requires_grad(discriminator, False)
             generator_optimizer.zero_grad(set_to_none=True)
-            output = model(
-                batch["source_image"],
-                batch["edit_mask"],
-                batch["task_id"],
-                batch["condition_image"],
-                batch["style_image"],
-            )
-            reconstruction_loss, _, _, _, _ = objective(
-                output.image,
-                batch["target_image"],
-                batch["edit_mask"],
-                batch["style_image"],
-            )
-            perceptual_distance = perceptual_objective(
-                output.image,
-                batch["target_image"],
-                batch["edit_mask"],
-            )
-            fake_logits = discriminator(
-                output.image,
-                batch["source_image"],
-                batch["edit_mask"],
-                batch["task_id"],
-            )
-            adversarial_loss = masked_patch_lsgan_loss(
-                fake_logits, batch["edit_mask"], real=True
-            )
-            generator_loss = (
-                reconstruction_loss
-                + perceptual_weight * perceptual_distance
-                + adversarial_weight * adversarial_loss
-            )
-            generator_loss.backward()
+            with torch.autocast(
+                device_type="cuda", dtype=torch.float16, enabled=use_amp
+            ):
+                output = model(
+                    batch["source_image"],
+                    batch["edit_mask"],
+                    batch["task_id"],
+                    batch["condition_image"],
+                    batch["style_image"],
+                )
+                reconstruction_loss, _, _, _, _ = objective(
+                    output.image,
+                    batch["target_image"],
+                    batch["edit_mask"],
+                    batch["style_image"],
+                )
+                perceptual_distance = perceptual_objective(
+                    output.image,
+                    batch["target_image"],
+                    batch["edit_mask"],
+                )
+                fake_logits = discriminator(
+                    output.image,
+                    batch["source_image"],
+                    batch["edit_mask"],
+                    batch["task_id"],
+                )
+                adversarial_loss = masked_patch_lsgan_loss(
+                    fake_logits, batch["edit_mask"], real=True
+                )
+                generator_loss = (
+                    reconstruction_loss
+                    + perceptual_weight * perceptual_distance
+                    + adversarial_weight * adversarial_loss
+                )
+            grad_scaler.scale(generator_loss).backward()
+            grad_scaler.unscale_(generator_optimizer)
             torch.nn.utils.clip_grad_norm_(
                 (parameter for parameter in model.parameters() if parameter.requires_grad),
                 max_norm=1.0,
             )
-            generator_optimizer.step()
+            grad_scaler.step(generator_optimizer)
 
             self._set_requires_grad(discriminator, True)
             discriminator_optimizer.zero_grad(set_to_none=True)
-            real_logits = discriminator(
-                batch["target_image"],
-                batch["source_image"],
-                batch["edit_mask"],
-                batch["task_id"],
-            )
-            detached_fake_logits = discriminator(
-                output.image.detach(),
-                batch["source_image"],
-                batch["edit_mask"],
-                batch["task_id"],
-            )
-            real_discriminator_loss = masked_patch_lsgan_loss(
-                real_logits, batch["edit_mask"], real=True
-            )
-            fake_discriminator_loss = masked_patch_lsgan_loss(
-                detached_fake_logits, batch["edit_mask"], real=False
-            )
-            discriminator_loss: Tensor = torch.add(
-                real_discriminator_loss, fake_discriminator_loss
-            ).mul(0.5)
-            discriminator_loss.backward()  # type: ignore[no-untyped-call]
+            with torch.autocast(
+                device_type="cuda", dtype=torch.float16, enabled=use_amp
+            ):
+                real_logits = discriminator(
+                    batch["target_image"],
+                    batch["source_image"],
+                    batch["edit_mask"],
+                    batch["task_id"],
+                )
+                detached_fake_logits = discriminator(
+                    output.image.detach(),
+                    batch["source_image"],
+                    batch["edit_mask"],
+                    batch["task_id"],
+                )
+                real_discriminator_loss = masked_patch_lsgan_loss(
+                    real_logits, batch["edit_mask"], real=True
+                )
+                fake_discriminator_loss = masked_patch_lsgan_loss(
+                    detached_fake_logits, batch["edit_mask"], real=False
+                )
+                discriminator_loss: Tensor = torch.add(
+                    real_discriminator_loss, fake_discriminator_loss
+                ).mul(0.5)
+            grad_scaler.scale(discriminator_loss).backward()  # type: ignore[no-untyped-call]
+            grad_scaler.unscale_(discriminator_optimizer)
             torch.nn.utils.clip_grad_norm_(discriminator.parameters(), max_norm=1.0)
-            discriminator_optimizer.step()
+            grad_scaler.step(discriminator_optimizer)
+            grad_scaler.update()
 
             batch_size = batch["source_image"].shape[0]
             generator_total += float(generator_loss.detach()) * batch_size
@@ -626,6 +669,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
         perceptual_objective: SegformerMultiScalePerceptualLoss,
         perceptual_weight: float,
         device: str,
+        use_amp: bool,
     ) -> dict[str, float]:
         model.eval()
         discriminator.eval()
@@ -644,35 +688,38 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
         with torch.inference_mode():
             for raw_batch in loader:
                 batch = self._move(raw_batch, device)
-                output = model(
-                    batch["source_image"],
-                    batch["edit_mask"],
-                    batch["task_id"],
-                    batch["condition_image"],
-                    batch["style_image"],
-                )
-                loss, mae, outside, ssim, style_distance = objective(
-                    output.image,
-                    batch["target_image"],
-                    batch["edit_mask"],
-                    batch["style_image"],
-                )
-                perceptual_distance = perceptual_objective(
-                    output.image,
-                    batch["target_image"],
-                    batch["edit_mask"],
-                )
-                loss = loss + perceptual_weight * perceptual_distance
-                adversarial = masked_patch_lsgan_loss(
-                    discriminator(
-                        output.image,
+                with torch.autocast(
+                    device_type="cuda", dtype=torch.float16, enabled=use_amp
+                ):
+                    output = model(
                         batch["source_image"],
                         batch["edit_mask"],
                         batch["task_id"],
-                    ),
-                    batch["edit_mask"],
-                    real=True,
-                )
+                        batch["condition_image"],
+                        batch["style_image"],
+                    )
+                    loss, mae, outside, ssim, style_distance = objective(
+                        output.image,
+                        batch["target_image"],
+                        batch["edit_mask"],
+                        batch["style_image"],
+                    )
+                    perceptual_distance = perceptual_objective(
+                        output.image,
+                        batch["target_image"],
+                        batch["edit_mask"],
+                    )
+                    loss = loss + perceptual_weight * perceptual_distance
+                    adversarial = masked_patch_lsgan_loss(
+                        discriminator(
+                            output.image,
+                            batch["source_image"],
+                            batch["edit_mask"],
+                            batch["task_id"],
+                        ),
+                        batch["edit_mask"],
+                        real=True,
+                    )
                 batch_size = batch["source_image"].shape[0]
                 for name, value in (
                     ("loss", loss),

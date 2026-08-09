@@ -262,6 +262,9 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=True,
     )
+    train_tasks.add_argument("--require-cuda", action="store_true")
+    train_tasks.add_argument("--mixed-precision", action="store_true")
+    train_tasks.add_argument("--num-workers", type=int, default=0)
     train_tasks.add_argument("--seed", type=int, default=42)
     evaluate_tasks = subparsers.add_parser(
         "evaluate-edit-tasks",
@@ -770,6 +773,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     resume_from=arguments.resume_from,
                     checkpoint_every=arguments.checkpoint_every,
                     balanced_sampling=arguments.balanced_sampling,
+                    require_cuda=arguments.require_cuda,
+                    mixed_precision=arguments.mixed_precision,
+                    num_workers=arguments.num_workers,
                     seed=arguments.seed,
                 )
             )

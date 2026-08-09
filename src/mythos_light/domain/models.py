@@ -306,6 +306,9 @@ class EditTaskTrainingConfig:
     resume_from: Path | None = None
     checkpoint_every: int = 1
     balanced_sampling: bool = True
+    require_cuda: bool = False
+    mixed_precision: bool = False
+    num_workers: int = 0
     seed: int = 42
 
 

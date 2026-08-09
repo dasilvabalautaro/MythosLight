@@ -165,11 +165,11 @@ mythos-light train-cyclegan \
   --train-samples 1000000 --eval-samples 512
 ```
 
-Antes del entrenamiento serio se debe fijar el peso de estilo impresionista,
-equilibrar personas/objetos y separar un test que no se use para ajustar
-hiperparámetros. Además del costo existente, la evaluación de producción deberá
-añadir FID/KID, LPIPS, preservación semántica y consistencia de pose. Esas
-métricas avanzadas están especificadas aquí, pero todavía no implementadas.
+El entrenamiento task-aware serio fija el peso de estilo, equilibra tarea y
+clase Open Images y mantiene un test separado. FID/KID, LPIPS, preservación
+semántica, pose, regresión visual y revisión humana ya están implementados. La
+receta operativa completa para preparar datos, entrenar, reanudar y exportar en
+GPU está en [Vast.ai](vast-ai-setup.md).
 
 ## Licencias y uso comercial
 

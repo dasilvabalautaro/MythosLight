@@ -16,6 +16,9 @@ pero puede cambiarse por configuración.
 Para entrenar en una GPU alquilada, consulta la guía reproducible de
 [Vast.ai](docs/vast-ai-setup.md). El repositorio excluye deliberadamente datos,
 pesos, checkpoints y secretos; éstos se restauran en la instancia.
+La guía incluye selección de oferta, descargas oficiales, preflight CUDA,
+perfil versionado, smoke test, calibración, entrenamiento AMP reanudable,
+evaluación y copia externa antes de destruir la instancia.
 
 ## Instalación y descarga
 

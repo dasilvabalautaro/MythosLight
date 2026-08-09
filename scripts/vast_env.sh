@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+
+# Debe cargarse con: source scripts/vast_env.sh
+MYTHOS_PROJECT_DIR="${MYTHOS_PROJECT_DIR:-$PWD}"
+MYTHOS_CACHE_ROOT="${MYTHOS_CACHE_ROOT:-$MYTHOS_PROJECT_DIR/.cache/vast}"
+
+export MYTHOS_PROJECT_DIR
+export MYTHOS_CACHE_ROOT
+export HF_HOME="${HF_HOME:-$MYTHOS_CACHE_ROOT/huggingface}"
+export TORCH_HOME="${TORCH_HOME:-$MYTHOS_CACHE_ROOT/torch}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$MYTHOS_CACHE_ROOT/xdg}"
+export PYTHONUNBUFFERED=1
+export TOKENIZERS_PARALLELISM=false
+export CUDA_DEVICE_ORDER=PCI_BUS_ID
+
+mkdir -p "$HF_HOME" "$TORCH_HOME" "$XDG_CACHE_HOME"

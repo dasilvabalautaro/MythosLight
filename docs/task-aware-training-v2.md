@@ -80,7 +80,7 @@ Después se construyen las recetas de edición:
 mythos-light prepare-edit-tasks \
   --source-dataset data/cyclegan/photographic_editor_v1 \
   --cutout-train-dir data/sources/open-images-cutouts/train \
-  --cutout-test-dir data/sources/open-images-cutouts/test \
+  --cutout-test-dir data/sources/open-images-cutouts/validation \
   --train-samples-per-task 1000 \
   --eval-samples-per-task 100
 ```
@@ -187,6 +187,13 @@ modelo observado.
 El sampler de entrenamiento está balanceado por la combinación `tarea:clase`
 de Open Images. Consulta [evaluación avanzada](advanced-evaluation.md) para el
 formato v3, las métricas y las ablaciones.
+
+En GPU se activan explícitamente `--require-cuda`, `--mixed-precision` y
+`--num-workers N`. La primera opción evita una corrida CPU accidental; AMP usa
+un `GradScaler` incluido en el estado reanudable. Los workers GPU habilitan
+pinned memory y copias no bloqueantes. El procedimiento de selección de
+instancia, descarga de fuentes, smoke test, calibración, entrenamiento y backup
+está detallado en [Vast.ai](vast-ai-setup.md).
 
 ## Verificación local
 

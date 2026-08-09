@@ -76,6 +76,17 @@ def test_style_distance_detects_a_different_reference() -> None:
     assert float(distance) > 1.0
 
 
+def test_style_statistics_remain_finite_with_amp_sized_half_tensors() -> None:
+    prediction = torch.ones(1, 3, 256, 256, dtype=torch.float16)
+    style = torch.zeros_like(prediction)
+    mask = torch.ones(1, 1, 256, 256, dtype=torch.float16)
+
+    distance = masked_style_distance(prediction, style, mask)
+
+    assert distance.dtype == torch.float32
+    assert bool(torch.isfinite(distance))
+
+
 def test_task_discriminator_is_conditioned_and_backpropagates() -> None:
     discriminator = TaskConditionedPatchDiscriminator(base_channels=8, task_channels=4)
     candidate = torch.rand(3, 3, 64, 64, requires_grad=True)
@@ -324,3 +335,33 @@ def test_train_edit_tasks_validates_and_normalizes_paths(tmp_path: Path) -> None
     assert result.history[0].outside_mae == 0.0
     assert engine.config is not None
     assert engine.config.manifest_path == manifest.resolve()
+
+
+def test_gpu_only_training_refuses_cpu_before_loading_data(tmp_path: Path) -> None:
+    config = EditTaskTrainingConfig(
+        model_path=tmp_path,
+        manifest_path=tmp_path / "manifest.json",
+        output_directory=tmp_path / "output",
+        require_cuda=True,
+    )
+
+    with pytest.raises(RuntimeError, match="exige CUDA"):
+        SegformerEditTaskTrainingEngine(_CpuDevice()).train(config)
+
+    assert not config.output_directory.exists()
+
+
+def test_mixed_precision_requires_explicit_cuda_guard(tmp_path: Path) -> None:
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("{}")
+
+    with pytest.raises(ValueError, match="mixed_precision requiere require_cuda"):
+        TrainEditTasks(FakeTaskTrainingEngine()).execute(
+            EditTaskTrainingConfig(
+                model_path=tmp_path,
+                manifest_path=manifest,
+                output_directory=tmp_path / "output",
+                image_size=64,
+                mixed_precision=True,
+            )
+        )

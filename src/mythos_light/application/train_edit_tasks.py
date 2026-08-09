@@ -35,6 +35,10 @@ class TrainEditTasks:
             raise ValueError("discriminator_base_channels debe ser al menos 8.")
         if config.checkpoint_every <= 0:
             raise ValueError("checkpoint_every debe ser positivo.")
+        if config.num_workers < 0:
+            raise ValueError("num_workers no puede ser negativo.")
+        if config.mixed_precision and not config.require_cuda:
+            raise ValueError("mixed_precision requiere require_cuda para evitar CPU accidental.")
         if config.resume_from is not None and not config.resume_from.expanduser().is_file():
             raise ValueError(f"No existe el estado para reanudar: {config.resume_from}")
         if not 0 <= config.ssim_weight <= 1:
