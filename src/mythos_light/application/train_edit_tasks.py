@@ -24,10 +24,14 @@ class TrainEditTasks:
             raise ValueError("Épocas, batch y muestras deben ser positivos.")
         if (
             config.learning_rate <= 0
+            or config.discriminator_learning_rate <= 0
             or config.outside_weight < 0
             or config.style_weight < 0
+            or config.adversarial_weight < 0
         ):
             raise ValueError("Los pesos y learning_rate no pueden ser negativos.")
+        if config.discriminator_base_channels < 8:
+            raise ValueError("discriminator_base_channels debe ser al menos 8.")
         if not 0 <= config.ssim_weight <= 1:
             raise ValueError("ssim_weight debe estar entre 0 y 1.")
         normalized = replace(

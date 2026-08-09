@@ -13,7 +13,8 @@ import torch
 from PIL import Image
 from safetensors.torch import save_model
 from torch import Tensor, nn
-from torch.optim import AdamW
+from torch.nn import functional as functional
+from torch.optim import Adam, AdamW
 from torch.utils.data import DataLoader
 
 from mythos_light.domain.models import (
@@ -97,6 +98,82 @@ def masked_style_distance(prediction: Tensor, style: Tensor, mask: Tensor) -> Te
     return result
 
 
+class TaskConditionedPatchDiscriminator(nn.Module):
+    """PatchGAN local condicionado por entrada, máscara y tipo de edición."""
+
+    def __init__(self, base_channels: int = 32, task_channels: int = 8) -> None:
+        super().__init__()
+        if base_channels < 8 or task_channels < 1:
+            raise ValueError("Los canales del discriminador deben ser positivos.")
+        self.task_embedding = nn.Embedding(len(EditTask), task_channels)
+
+        def block(
+            input_channels: int,
+            output_channels: int,
+            stride: int,
+            normalize: bool = True,
+        ) -> list[nn.Module]:
+            layers: list[nn.Module] = [
+                nn.Conv2d(
+                    input_channels,
+                    output_channels,
+                    kernel_size=4,
+                    stride=stride,
+                    padding=1,
+                    bias=not normalize,
+                )
+            ]
+            if normalize:
+                layers.append(nn.InstanceNorm2d(output_channels))
+            layers.append(nn.LeakyReLU(0.2, inplace=True))
+            return layers
+
+        condition_channels = 3 + 3 + 1 + task_channels
+        self.network = nn.Sequential(
+            *block(condition_channels, base_channels, stride=2, normalize=False),
+            *block(base_channels, base_channels * 2, stride=2),
+            *block(base_channels * 2, base_channels * 4, stride=2),
+            *block(base_channels * 4, base_channels * 8, stride=1),
+            nn.Conv2d(base_channels * 8, 1, kernel_size=4, stride=1, padding=1),
+        )
+        self.apply(self._initialize)
+
+    @staticmethod
+    def _initialize(module: nn.Module) -> None:
+        if isinstance(module, nn.Conv2d):
+            nn.init.normal_(module.weight, mean=0.0, std=0.02)
+            if module.bias is not None:
+                nn.init.zeros_(module.bias)
+        elif isinstance(module, nn.Embedding):
+            nn.init.normal_(module.weight, mean=0.0, std=0.02)
+
+    def forward(
+        self,
+        candidate: Tensor,
+        source: Tensor,
+        mask: Tensor,
+        task_id: Tensor,
+    ) -> Tensor:
+        embedding = self.task_embedding(task_id).to(dtype=candidate.dtype)
+        spatial_task = embedding[:, :, None, None].expand(
+            -1, -1, candidate.shape[-2], candidate.shape[-1]
+        )
+        conditioned = torch.cat((candidate, source, mask, spatial_task), dim=1)
+        logits: Tensor = self.network(conditioned)
+        return logits
+
+
+def masked_patch_lsgan_loss(logits: Tensor, mask: Tensor, real: bool) -> Tensor:
+    """LSGAN ponderado: prioriza parches editados sin ignorar su contexto."""
+
+    patch_mask = functional.adaptive_max_pool2d(mask, logits.shape[-2:])
+    weights = 0.1 + 0.9 * patch_mask
+    target = torch.ones_like(logits) if real else torch.zeros_like(logits)
+    loss = (logits - target).square()
+    result: Tensor = (loss * weights).sum() / weights.sum().clamp_min(1.0)
+    return result
+
+
 class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
     def __init__(self, device_selector: DeviceSelector | None = None) -> None:
         self._device_selector = device_selector or AutomaticTorchDeviceSelector()
@@ -115,23 +192,50 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
             config.outside_weight,
             config.style_weight,
         )
-        optimizer = AdamW(
+        discriminator = TaskConditionedPatchDiscriminator(
+            base_channels=config.discriminator_base_channels
+        ).to(device)
+        generator_optimizer = AdamW(
             (parameter for parameter in model.parameters() if parameter.requires_grad),
             lr=config.learning_rate,
             weight_decay=1e-4,
         )
+        discriminator_optimizer = Adam(
+            discriminator.parameters(),
+            lr=config.discriminator_learning_rate,
+            betas=(0.5, 0.999),
+        )
         checkpoint_path = config.output_directory / "task-editor.safetensors"
+        discriminator_checkpoint_path = (
+            config.output_directory / "task-discriminator.safetensors"
+        )
         samples_path = config.output_directory / "evaluation-samples.png"
         metrics_path = config.output_directory / "training-metrics.json"
+        chart_path = config.output_directory / "training-costs.svg"
         history: list[EditTaskEpochMetrics] = []
         best_loss = math.inf
         for epoch in range(1, config.epochs + 1):
             started = perf_counter()
-            train_loss = self._train_epoch(model, train_loader, objective, optimizer, device)
-            evaluation = self._evaluate(model, eval_loader, objective, device)
+            training = self._train_epoch(
+                model,
+                discriminator,
+                train_loader,
+                objective,
+                generator_optimizer,
+                discriminator_optimizer,
+                config.adversarial_weight,
+                device,
+            )
+            evaluation = self._evaluate(
+                model,
+                discriminator,
+                eval_loader,
+                objective,
+                device,
+            )
             metrics = EditTaskEpochMetrics(
                 epoch=epoch,
-                train_loss=train_loss,
+                train_loss=training["generator"],
                 eval_loss=evaluation["loss"],
                 masked_mae=evaluation["masked_mae"],
                 outside_mae=evaluation["outside_mae"],
@@ -141,20 +245,27 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                 remove_mae=evaluation["remove_mae"],
                 replace_mae=evaluation["replace_mae"],
                 seconds=perf_counter() - started,
+                generator_adversarial=training["adversarial"],
+                discriminator_loss=training["discriminator"],
+                eval_adversarial=evaluation["adversarial"],
             )
             history.append(metrics)
             print(json.dumps(asdict(metrics)), flush=True)
             if metrics.eval_loss < best_loss:
                 best_loss = metrics.eval_loss
                 save_model(model, str(checkpoint_path))
+                save_model(discriminator, str(discriminator_checkpoint_path))
                 self._save_samples(model, eval_loader, samples_path, device)
             self._write_metrics(config, history, metrics_path)
+            self._write_cost_chart(history, chart_path)
         return EditTaskTrainingResult(
             device=device,
             checkpoint_path=checkpoint_path,
             samples_path=samples_path,
             metrics_path=metrics_path,
             history=tuple(history),
+            cost_chart_path=chart_path,
+            discriminator_checkpoint_path=discriminator_checkpoint_path,
         )
 
     @staticmethod
@@ -203,17 +314,24 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
     def _train_epoch(
         self,
         model: TaskConditionedSegformerGenerator,
+        discriminator: TaskConditionedPatchDiscriminator,
         loader: DataLoader[EditBatch],
         objective: EditTaskObjective,
-        optimizer: AdamW,
+        generator_optimizer: AdamW,
+        discriminator_optimizer: Adam,
+        adversarial_weight: float,
         device: str,
-    ) -> float:
+    ) -> dict[str, float]:
         model.train()
-        total = 0.0
+        discriminator.train()
+        generator_total = 0.0
+        adversarial_total = 0.0
+        discriminator_total = 0.0
         samples = 0
         for raw_batch in loader:
             batch = self._move(raw_batch, device)
-            optimizer.zero_grad(set_to_none=True)
+            self._set_requires_grad(discriminator, False)
+            generator_optimizer.zero_grad(set_to_none=True)
             output = model(
                 batch["source_image"],
                 batch["edit_mask"],
@@ -221,37 +339,84 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                 batch["condition_image"],
                 batch["style_image"],
             )
-            loss, _, _, _, _ = objective(
+            reconstruction_loss, _, _, _, _ = objective(
                 output.image,
                 batch["target_image"],
                 batch["edit_mask"],
                 batch["style_image"],
             )
-            loss.backward()
+            fake_logits = discriminator(
+                output.image,
+                batch["source_image"],
+                batch["edit_mask"],
+                batch["task_id"],
+            )
+            adversarial_loss = masked_patch_lsgan_loss(
+                fake_logits, batch["edit_mask"], real=True
+            )
+            generator_loss = reconstruction_loss + adversarial_weight * adversarial_loss
+            generator_loss.backward()
             torch.nn.utils.clip_grad_norm_(
                 (parameter for parameter in model.parameters() if parameter.requires_grad),
                 max_norm=1.0,
             )
-            optimizer.step()
+            generator_optimizer.step()
+
+            self._set_requires_grad(discriminator, True)
+            discriminator_optimizer.zero_grad(set_to_none=True)
+            real_logits = discriminator(
+                batch["target_image"],
+                batch["source_image"],
+                batch["edit_mask"],
+                batch["task_id"],
+            )
+            detached_fake_logits = discriminator(
+                output.image.detach(),
+                batch["source_image"],
+                batch["edit_mask"],
+                batch["task_id"],
+            )
+            real_discriminator_loss = masked_patch_lsgan_loss(
+                real_logits, batch["edit_mask"], real=True
+            )
+            fake_discriminator_loss = masked_patch_lsgan_loss(
+                detached_fake_logits, batch["edit_mask"], real=False
+            )
+            discriminator_loss: Tensor = torch.add(
+                real_discriminator_loss, fake_discriminator_loss
+            ).mul(0.5)
+            discriminator_loss.backward()  # type: ignore[no-untyped-call]
+            torch.nn.utils.clip_grad_norm_(discriminator.parameters(), max_norm=1.0)
+            discriminator_optimizer.step()
+
             batch_size = batch["source_image"].shape[0]
-            total += float(loss.detach()) * batch_size
+            generator_total += float(generator_loss.detach()) * batch_size
+            adversarial_total += float(adversarial_loss.detach()) * batch_size
+            discriminator_total += float(discriminator_loss.detach()) * batch_size
             samples += batch_size
-        return total / samples
+        return {
+            "generator": generator_total / samples,
+            "adversarial": adversarial_total / samples,
+            "discriminator": discriminator_total / samples,
+        }
 
     def _evaluate(
         self,
         model: TaskConditionedSegformerGenerator,
+        discriminator: TaskConditionedPatchDiscriminator,
         loader: DataLoader[EditBatch],
         objective: EditTaskObjective,
         device: str,
     ) -> dict[str, float]:
         model.eval()
+        discriminator.eval()
         totals = {
             "loss": 0.0,
             "masked_mae": 0.0,
             "outside_mae": 0.0,
             "ssim": 0.0,
             "style_distance": 0.0,
+            "adversarial": 0.0,
         }
         task_totals = {task: 0.0 for task in EditTask}
         task_counts = {task: 0 for task in EditTask}
@@ -272,6 +437,16 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                     batch["edit_mask"],
                     batch["style_image"],
                 )
+                adversarial = masked_patch_lsgan_loss(
+                    discriminator(
+                        output.image,
+                        batch["source_image"],
+                        batch["edit_mask"],
+                        batch["task_id"],
+                    ),
+                    batch["edit_mask"],
+                    real=True,
+                )
                 batch_size = batch["source_image"].shape[0]
                 for name, value in (
                     ("loss", loss),
@@ -279,6 +454,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                     ("outside_mae", outside),
                     ("ssim", ssim),
                     ("style_distance", style_distance),
+                    ("adversarial", adversarial),
                 ):
                     totals[name] += float(value) * batch_size
                 self._accumulate_task_mae(output.image, batch, task_totals, task_counts)
@@ -291,6 +467,11 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
         ):
             averaged[name] = task_totals[task] / max(task_counts[task], 1)
         return averaged
+
+    @staticmethod
+    def _set_requires_grad(module: nn.Module, enabled: bool) -> None:
+        for parameter in module.parameters():
+            parameter.requires_grad_(enabled)
 
     @staticmethod
     def _accumulate_task_mae(
@@ -362,3 +543,114 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
             + "\n",
             encoding="utf-8",
         )
+
+    @classmethod
+    def _write_cost_chart(
+        cls,
+        history: list[EditTaskEpochMetrics],
+        target: Path,
+    ) -> None:
+        width, height = 1200, 480
+        panels = (
+            (
+                "Reconstrucción",
+                (
+                    ("G total train", "train_loss", "#2563eb"),
+                    ("Eval supervisada", "eval_loss", "#059669"),
+                ),
+            ),
+            (
+                "Adversarial local",
+                (
+                    ("G adversarial", "generator_adversarial", "#7c3aed"),
+                    ("D", "discriminator_loss", "#dc2626"),
+                    ("G adversarial eval", "eval_adversarial", "#d97706"),
+                ),
+            ),
+            (
+                "MAE por tarea",
+                (
+                    ("Inpainting", "inpaint_mae", "#0891b2"),
+                    ("Eliminar", "remove_mae", "#be123c"),
+                    ("Reemplazar", "replace_mae", "#4f46e5"),
+                ),
+            ),
+        )
+        parts = [
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+            f'viewBox="0 0 {width} {height}" role="img">',
+            "<style>text{font-family:system-ui,sans-serif;fill:#1f2937}"
+            ".grid{stroke:#d1d5db;stroke-width:1}.axis{stroke:#6b7280;stroke-width:1.5}"
+            "@media(prefers-color-scheme:dark){text{fill:#e5e7eb}.grid{stroke:#374151}"
+            ".axis{stroke:#9ca3af}}</style>",
+            "<rect width='100%' height='100%' fill='transparent'/>",
+        ]
+        panel_width = width // len(panels)
+        for panel_index, (title, series) in enumerate(panels):
+            left = panel_index * panel_width + 58
+            right = (panel_index + 1) * panel_width - 22
+            top, bottom = 58, 390
+            values = [
+                float(getattr(metrics, key))
+                for metrics in history
+                for _, key, _ in series
+            ]
+            maximum = max(values, default=1.0)
+            minimum = min(0.0, min(values, default=0.0))
+            span = max(maximum - minimum, 1e-6)
+            parts.append(f'<text x="{left}" y="28" font-size="18">{title}</text>')
+            for tick in range(5):
+                y = top + (bottom - top) * tick / 4
+                value = maximum - span * tick / 4
+                parts.append(
+                    f'<line class="grid" x1="{left}" y1="{y:.1f}" '
+                    f'x2="{right}" y2="{y:.1f}"/>'
+                )
+                parts.append(
+                    f'<text x="{left - 8}" y="{y + 4:.1f}" text-anchor="end" '
+                    f'font-size="11">{value:.2f}</text>'
+                )
+            parts.append(
+                f'<line class="axis" x1="{left}" y1="{top}" '
+                f'x2="{left}" y2="{bottom}"/>'
+            )
+            parts.append(
+                f'<line class="axis" x1="{left}" y1="{bottom}" '
+                f'x2="{right}" y2="{bottom}"/>'
+            )
+            for epoch_index, metrics in enumerate(history):
+                x = cls._chart_x(epoch_index, len(history), left, right)
+                parts.append(
+                    f'<text x="{x:.1f}" y="{bottom + 20}" text-anchor="middle" '
+                    f'font-size="11">E{metrics.epoch}</text>'
+                )
+            for legend_index, (label, key, color) in enumerate(series):
+                points = []
+                for epoch_index, metrics in enumerate(history):
+                    x = cls._chart_x(epoch_index, len(history), left, right)
+                    value = float(getattr(metrics, key))
+                    y = bottom - (value - minimum) / span * (bottom - top)
+                    points.append(f"{x:.1f},{y:.1f}")
+                parts.append(
+                    f'<polyline points="{" ".join(points)}" fill="none" '
+                    f'stroke="{color}" stroke-width="2.5"/>'
+                )
+                legend_x = left + (legend_index % 2) * 160
+                legend_y = 420 + (legend_index // 2) * 22
+                parts.append(
+                    f'<line x1="{legend_x}" y1="{legend_y}" '
+                    f'x2="{legend_x + 20}" y2="{legend_y}" '
+                    f'stroke="{color}" stroke-width="3"/>'
+                )
+                parts.append(
+                    f'<text x="{legend_x + 26}" y="{legend_y + 4}" '
+                    f'font-size="12">{label}</text>'
+                )
+        parts.append("</svg>")
+        target.write_text("\n".join(parts) + "\n", encoding="utf-8")
+
+    @staticmethod
+    def _chart_x(index: int, count: int, left: int, right: int) -> float:
+        if count <= 1:
+            return (left + right) / 2
+        return left + (right - left) * index / (count - 1)

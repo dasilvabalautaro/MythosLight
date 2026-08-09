@@ -147,6 +147,10 @@ mythos-light prepare-open-images-cutouts \
   --annotations-csv data/sources/open-images/annotations/train-masks-data.csv
 ```
 
+El entrenamiento por tareas combina reconstrucción enmascarada, estilo y un
+PatchGAN local condicionado por máscara/tarea. Produce checkpoints separados de
+generador y discriminador, métricas JSON, muestras y `training-costs.svg`.
+
 Después de preparar las fuentes, el entrenamiento predeterminado ejecuta:
 
 ```bash

@@ -3,8 +3,8 @@
 ## Estado
 
 La primera línea entrenable para las tres operaciones ya está implementada. Es
-una base supervisada y reproducible; todavía no es el entrenamiento fotográfico
-final ni integra el adversario CycleGAN en el mismo loop.
+una base reproducible con objetivos supervisados y un PatchGAN local
+condicionado; todavía no es el entrenamiento fotográfico final.
 
 ## Contrato técnico de muestra
 
@@ -109,7 +109,9 @@ mythos-light train-edit-tasks \
   --manifest data/edit_tasks/editor_tasks_v2/task-manifest.json \
   --image-size 128 \
   --epochs 1 \
-  --batch-size 2
+  --batch-size 2 \
+  --adversarial-weight 0.02 \
+  --discriminator-learning-rate 0.0001
 ```
 
 La pérdida actual combina MAE dentro de la máscara, SSIM enmascarado y una
@@ -119,8 +121,29 @@ Gram entre la región generada y la referencia Monet; su peso se controla con
 inpainting, eliminación y reemplazo, y guarda:
 
 - `task-editor.safetensors`;
+- `task-discriminator.safetensors`;
 - `evaluation-samples.png` con seis columnas;
-- `training-metrics.json`.
+- `training-metrics.json`;
+- `training-costs.svg`, con costo total, adversarial y MAE por tarea.
+
+## Adversarial condicionado
+
+`TaskConditionedPatchDiscriminator` recibe imagen candidata, imagen fuente,
+máscara y embedding de tarea. La pérdida LSGAN pesa diez veces más los parches
+que intersectan la máscara que el contexto exterior. Así evalúa textura y
+continuidad dentro de la edición sin obtener una señal trivial del gran fondo
+que el generador copia exactamente.
+
+El generador minimiza:
+
+```text
+L_G = L_MAE_máscara + λ_ssim L_SSIM + λ_estilo L_estilo
+      + λ_fuera L_MAE_fuera + λ_adv L_LSGAN
+```
+
+El mejor generador continúa seleccionándose por la evaluación supervisada, no
+por el equilibrio momentáneo del GAN. `generator_adversarial`,
+`discriminator_loss` y `eval_adversarial` quedan registrados por época.
 
 ## Verificación local
 
@@ -129,17 +152,22 @@ congelado completó en CPU en aproximadamente 0.144 s. La salida fue `(1,3,64,64
 y el error máximo fuera de máscara fue exactamente `0.0`. La configuración
 compacta usada en esa comprobación tenía 293 723 parámetros entrenables.
 
+Después de integrar el adversarial se repitió una comprobación real a 64×64:
+generador y discriminador recibieron gradientes no nulos, las pérdidas fueron
+finitas y el error máximo fuera de la máscara continuó siendo exactamente
+`0.0`.
+
 ## Límites actuales y siguiente iteración
 
 - La referencia Monet ya llega al generador y tiene una pérdida explícita, pero
   las estadísticas RGB todavía representan pinceladas de forma limitada.
-- El trainer v2 es supervisado; el adversario local/global y la regularización
-  CycleGAN siguen pendientes de integración.
+- El adversario local condicionado ya está integrado; un crítico global no se
+  añade todavía porque podría premiar cambios fuera de la región solicitada.
 - Las composiciones sintéticas validan geometría y flujo de datos, pero necesitan
   armonización de color, escala, iluminación y bordes para calidad fotográfica.
 - Faltan métricas perceptuales y evaluación semántica por tarea.
 
 El preprocesador de segmentaciones Open Images a recortes RGBA ya está
-implementado. La siguiente iteración debe añadir discriminadores condicionados
-por tarea y máscara, pérdida perceptual multiescala y armonización de las
-composiciones sintéticas.
+implementado. La siguiente iteración debe añadir pérdida perceptual multiescala,
+armonización de las composiciones sintéticas y reanudación completa del estado
+de optimizadores para corridas largas.

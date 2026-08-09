@@ -299,6 +299,9 @@ class EditTaskTrainingConfig:
     ssim_weight: float = 0.1
     outside_weight: float = 10.0
     style_weight: float = 0.05
+    adversarial_weight: float = 0.02
+    discriminator_learning_rate: float = 1e-4
+    discriminator_base_channels: int = 32
     seed: int = 42
 
 
@@ -315,6 +318,9 @@ class EditTaskEpochMetrics:
     remove_mae: float
     replace_mae: float
     seconds: float
+    generator_adversarial: float = 0.0
+    discriminator_loss: float = 0.0
+    eval_adversarial: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -324,6 +330,8 @@ class EditTaskTrainingResult:
     samples_path: Path
     metrics_path: Path
     history: tuple[EditTaskEpochMetrics, ...]
+    cost_chart_path: Path | None = None
+    discriminator_checkpoint_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)

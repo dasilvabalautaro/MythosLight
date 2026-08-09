@@ -237,6 +237,11 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     train_tasks.add_argument("--ssim-weight", type=float, default=0.1)
     train_tasks.add_argument("--outside-weight", type=float, default=10.0)
     train_tasks.add_argument("--style-weight", type=float, default=0.05)
+    train_tasks.add_argument("--adversarial-weight", type=float, default=0.02)
+    train_tasks.add_argument(
+        "--discriminator-learning-rate", type=float, default=1e-4
+    )
+    train_tasks.add_argument("--discriminator-base-channels", type=int, default=32)
     train_tasks.add_argument("--seed", type=int, default=42)
     style_dataset = subparsers.add_parser(
         "prepare-style-dataset",
@@ -641,6 +646,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     ssim_weight=arguments.ssim_weight,
                     outside_weight=arguments.outside_weight,
                     style_weight=arguments.style_weight,
+                    adversarial_weight=arguments.adversarial_weight,
+                    discriminator_learning_rate=arguments.discriminator_learning_rate,
+                    discriminator_base_channels=arguments.discriminator_base_channels,
                     seed=arguments.seed,
                 )
             )
@@ -655,6 +663,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "checkpoint": str(edit_result.checkpoint_path),
                     "samples": str(edit_result.samples_path),
                     "metrics": str(edit_result.metrics_path),
+                    "cost_chart": (
+                        str(edit_result.cost_chart_path)
+                        if edit_result.cost_chart_path is not None
+                        else None
+                    ),
+                    "discriminator_checkpoint": (
+                        str(edit_result.discriminator_checkpoint_path)
+                        if edit_result.discriminator_checkpoint_path is not None
+                        else None
+                    ),
                     "final_metrics": asdict(edit_result.history[-1]),
                 },
                 indent=2,
