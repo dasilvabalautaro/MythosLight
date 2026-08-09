@@ -210,7 +210,9 @@ def test_multiscale_perceptual_loss_is_masked_and_differentiable() -> None:
     assert float(prediction.grad.abs().sum()) > 0
 
 
-def test_training_state_round_trip_restores_models_and_history(tmp_path: Path) -> None:
+def test_training_state_round_trip_restores_models_and_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     generator = torch.nn.Conv2d(3, 3, kernel_size=1)
     discriminator = TaskConditionedPatchDiscriminator(base_channels=8)
     generator_optimizer = torch.optim.AdamW(generator.parameters(), lr=1e-3)
@@ -242,6 +244,17 @@ def test_training_state_round_trip_restores_models_and_history(tmp_path: Path) -
         discriminator_optimizer=discriminator_optimizer,
         loader_generator=loader_generator,
     )
+    saved = torch.load(state_path, map_location="cpu", weights_only=True)
+    saved["cuda_rng_states"] = [torch.arange(16, dtype=torch.uint8)]
+    torch.save(saved, state_path)
+    restored_cuda_states: list[tuple[torch.Tensor, int]] = []
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(
+        torch.cuda,
+        "set_rng_state",
+        lambda state, device: restored_cuda_states.append((state, device)),
+    )
     with torch.no_grad():
         generator.weight.zero_()
 
@@ -261,6 +274,10 @@ def test_training_state_round_trip_restores_models_and_history(tmp_path: Path) -
     assert start_epoch == 2
     assert best_loss == pytest.approx(0.1)
     assert history == [metrics]
+    assert len(restored_cuda_states) == 1
+    assert restored_cuda_states[0][0].device.type == "cpu"
+    assert restored_cuda_states[0][0].dtype == torch.uint8
+    assert restored_cuda_states[0][1] == 0
     for name, value in generator.state_dict().items():
         assert torch.equal(value, expected[name])
     assert not (tmp_path / ".training-state-latest.pt.tmp").exists()

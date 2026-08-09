@@ -472,7 +472,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
             for device_index, state in enumerate(
                 cuda_states[: torch.cuda.device_count()]
             ):
-                torch.cuda.set_rng_state(state, device=device_index)
+                torch.cuda.set_rng_state(state.cpu(), device=device_index)
         loader_generator.set_state(cast(Tensor, payload["loader_generator_state"]).cpu())
         scaler_state = cast(dict[str, Any] | None, payload.get("grad_scaler"))
         if grad_scaler is not None and scaler_state:
