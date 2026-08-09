@@ -159,8 +159,9 @@ de entrenamiento queda balanceado por tarea y clase Open Images.
 
 La [regresión visual y evaluación humana](docs/visual-regression-and-human-evaluation.md)
 congela casos balanceados con hashes, compara checkpoints contra una línea base,
-calcula intervalos bootstrap y genera un paquete ciego de puntuación. Es un
-instrumento de desarrollo separado de cualquier contrato futuro de inferencia.
+calcula intervalos bootstrap, genera un paquete ciego y resume las planillas de
+múltiples evaluadores por tarea y clase. Es un instrumento de desarrollo
+separado de cualquier contrato futuro de inferencia.
 
 Después de preparar las fuentes, el entrenamiento predeterminado ejecuta:
 

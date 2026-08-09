@@ -473,3 +473,22 @@ class VisualRegressionEvaluationResult:
     baseline_mean_mae: float | None
     baseline_max_mae: float | None
     passed: bool | None
+
+
+@dataclass(frozen=True, slots=True)
+class HumanEvaluationSummaryConfig:
+    scores_paths: tuple[Path, ...]
+    review_mapping_path: Path
+    regression_results_path: Path
+    output_directory: Path
+    bootstrap_resamples: int = 2_000
+    seed: int = 42
+
+
+@dataclass(frozen=True, slots=True)
+class HumanEvaluationSummaryResult:
+    summary_path: Path
+    items: int
+    reviewers: int
+    ratings: int
+    overall_score: float

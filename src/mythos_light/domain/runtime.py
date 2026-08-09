@@ -11,6 +11,8 @@ from mythos_light.domain.models import (
     EditTaskTrainingConfig,
     EditTaskTrainingResult,
     FashionTrainingConfig,
+    HumanEvaluationSummaryConfig,
+    HumanEvaluationSummaryResult,
     ImageToImageCheckResult,
     RuntimeCheckResult,
     TrainingResult,
@@ -75,3 +77,13 @@ class VisualRegressionEvaluationEngine(ABC):
         self, config: VisualRegressionEvaluationConfig
     ) -> VisualRegressionEvaluationResult:
         """Evalúa un checkpoint sin modificar el conjunto congelado."""
+
+
+class HumanEvaluationSummaryEngine(ABC):
+    """Puerto para validar y agregar puntuaciones humanas ya completadas."""
+
+    @abstractmethod
+    def summarize(
+        self, config: HumanEvaluationSummaryConfig
+    ) -> HumanEvaluationSummaryResult:
+        """Rompe el cegado y produce estadísticas auditables por grupo."""

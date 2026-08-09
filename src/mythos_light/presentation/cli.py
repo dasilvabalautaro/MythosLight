@@ -26,6 +26,9 @@ from mythos_light.application.prepare_style_dataset import PrepareStyleDataset
 from mythos_light.application.prepare_visual_regression_suite import (
     PrepareVisualRegressionSuite,
 )
+from mythos_light.application.summarize_human_evaluation import (
+    SummarizeHumanEvaluation,
+)
 from mythos_light.application.train_cycle_gan import TrainSemanticCycleGan
 from mythos_light.application.train_edit_tasks import TrainEditTasks
 from mythos_light.application.train_fashion_mnist import TrainFashionMnist
@@ -37,6 +40,7 @@ from mythos_light.domain.models import (
     EditTaskEvaluationConfig,
     EditTaskTrainingConfig,
     FashionTrainingConfig,
+    HumanEvaluationSummaryConfig,
     ModelSpec,
     OpenImagesCutoutConfig,
     VisualRegressionEvaluationConfig,
@@ -328,6 +332,34 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     regression_evaluation.add_argument("--batch-size", type=int, default=4)
     regression_evaluation.add_argument("--review-seed", type=int, default=42)
     regression_evaluation.add_argument("--bootstrap-resamples", type=int, default=1000)
+    human_summary = subparsers.add_parser(
+        "summarize-human-evaluation",
+        help="Valida planillas ciegas y resume calidad, acuerdo y fallos.",
+    )
+    human_summary.add_argument(
+        "--scores",
+        action="append",
+        type=Path,
+        required=True,
+        help="CSV completo de un evaluador; repetir para combinar evaluadores.",
+    )
+    human_summary.add_argument(
+        "--review-mapping",
+        type=Path,
+        default=Path("artifacts/regression/current/review-mapping.json"),
+    )
+    human_summary.add_argument(
+        "--regression-results",
+        type=Path,
+        default=Path("artifacts/regression/current/regression-results.json"),
+    )
+    human_summary.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("artifacts/regression/current/human-summary"),
+    )
+    human_summary.add_argument("--bootstrap-resamples", type=int, default=2000)
+    human_summary.add_argument("--seed", type=int, default=42)
     style_dataset = subparsers.add_parser(
         "prepare-style-dataset",
         help="Prepara y audita un preset artístico específico.",
@@ -888,6 +920,43 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "baseline_mean_mae": regression.baseline_mean_mae,
                     "baseline_max_mae": regression.baseline_max_mae,
                     "passed": regression.passed,
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    if arguments.command == "summarize-human-evaluation":
+        from mythos_light.infrastructure.human_evaluation_summary import (
+            CsvHumanEvaluationSummaryEngine,
+        )
+
+        summarize_human = SummarizeHumanEvaluation(
+            CsvHumanEvaluationSummaryEngine()
+        )
+        try:
+            human = summarize_human.execute(
+                HumanEvaluationSummaryConfig(
+                    scores_paths=tuple(arguments.scores),
+                    review_mapping_path=arguments.review_mapping,
+                    regression_results_path=arguments.regression_results,
+                    output_directory=arguments.output_dir,
+                    bootstrap_resamples=arguments.bootstrap_resamples,
+                    seed=arguments.seed,
+                )
+            )
+        except (RuntimeError, ValueError, OSError, KeyError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        print(
+            json.dumps(
+                {
+                    "status": "summarized",
+                    "summary": str(human.summary_path),
+                    "items": human.items,
+                    "reviewers": human.reviewers,
+                    "ratings": human.ratings,
+                    "overall_score": human.overall_score,
                 },
                 indent=2,
             )

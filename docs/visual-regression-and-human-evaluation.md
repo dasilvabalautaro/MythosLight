@@ -115,8 +115,44 @@ debe completar `reviewer_id`; los comentarios explican fallos que la escala no
 capture.
 
 Las comparaciones con target permanecen en `comparisons/` para diagnóstico de
-ingeniería y no forman parte del paquete ciego. Después de recibir el CSV se usa
-el mapa reservado para agregar resultados por tarea, clase y checkpoint.
+ingeniería y no forman parte del paquete ciego.
+
+## 5. Resumir las planillas completadas
+
+Cada evaluador devuelve su propia copia completa de `scores.csv`. El identificador
+de evaluador debe ser estable dentro del archivo y distinto entre archivos:
+
+```bash
+mythos-light summarize-human-evaluation \
+  --scores reviews/reviewer-a.csv \
+  --scores reviews/reviewer-b.csv \
+  --review-mapping artifacts/regression/run-candidate-001/review-mapping.json \
+  --regression-results artifacts/regression/run-candidate-001/regression-results.json \
+  --output-dir artifacts/regression/run-candidate-001/human-summary \
+  --bootstrap-resamples 2000
+```
+
+Este comando es el momento en que se rompe el cegado. Antes de calcular nada
+comprueba que cada planilla cubra exactamente todos los paneles, que cada score
+sea un entero de 1 a 5, que las banderas pertenezcan a la taxonomía documentada
+y que mapa y resultados representen los mismos casos.
+
+`human-evaluation-summary.json` contiene:
+
+- score compuesto y cada dimensión, globalmente, por tarea y por
+  `tarea:clase`;
+- intervalos bootstrap del 95%, remuestreados por ítem después de promediar
+  evaluadores;
+- distribución completa de scores y frecuencia de banderas;
+- resumen por evaluador para detectar sesgo de severidad;
+- acuerdo exacto y acuerdo a ±1 punto entre todos los pares de evaluadores;
+- cobertura, huellas SHA-256 de los insumos, checkpoint y suite evaluados.
+
+El acuerdo a ±1 punto es una medida descriptiva, no una prueba de validez ni un
+coeficiente corregido por azar. Con un solo evaluador queda explícitamente como
+no disponible. Para una decisión seria conviene usar al menos dos evaluadores y
+leer conjuntamente score, intervalo, acuerdo y banderas: una media alta con
+desacuerdo grande no es evidencia estable.
 
 ## Artefactos
 
@@ -128,7 +164,9 @@ artifacts/regression/run-candidate-001/
 │   ├── review-*.png
 │   └── scores.csv
 ├── review-mapping.json       # se retiene durante la revisión
-└── regression-results.json
+├── regression-results.json
+└── human-summary/
+    └── human-evaluation-summary.json
 ```
 
 `data/`, `artifacts/`, pesos y checkpoints ya están cubiertos por `.gitignore`.
