@@ -248,13 +248,15 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     train_tasks.add_argument("--learning-rate", type=float, default=1e-3)
     train_tasks.add_argument("--ssim-weight", type=float, default=0.1)
     train_tasks.add_argument("--outside-weight", type=float, default=10.0)
-    train_tasks.add_argument("--style-weight", type=float, default=0.05)
+    train_tasks.add_argument("--style-weight", type=float, default=0.0)
     train_tasks.add_argument("--perceptual-weight", type=float, default=0.05)
+    train_tasks.add_argument("--edge-weight", type=float, default=0.1)
+    train_tasks.add_argument("--replacement-weight", type=float, default=0.25)
     train_tasks.add_argument("--adversarial-weight", type=float, default=0.02)
     train_tasks.add_argument(
-        "--discriminator-learning-rate", type=float, default=1e-4
+        "--discriminator-learning-rate", type=float, default=5e-5
     )
-    train_tasks.add_argument("--discriminator-base-channels", type=int, default=32)
+    train_tasks.add_argument("--discriminator-base-channels", type=int, default=16)
     train_tasks.add_argument("--resume-from", type=Path)
     train_tasks.add_argument("--checkpoint-every", type=int, default=1)
     train_tasks.add_argument(
@@ -266,6 +268,7 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     train_tasks.add_argument("--mixed-precision", action="store_true")
     train_tasks.add_argument("--num-workers", type=int, default=0)
     train_tasks.add_argument("--seed", type=int, default=42)
+    train_tasks.add_argument("--pipeline-version", type=int, default=2)
     evaluate_tasks = subparsers.add_parser(
         "evaluate-edit-tasks",
         help="Evalúa semántica y, opcionalmente, LPIPS/FID/KID y pose.",
@@ -767,6 +770,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     outside_weight=arguments.outside_weight,
                     style_weight=arguments.style_weight,
                     perceptual_weight=arguments.perceptual_weight,
+                    edge_weight=arguments.edge_weight,
+                    replacement_weight=arguments.replacement_weight,
                     adversarial_weight=arguments.adversarial_weight,
                     discriminator_learning_rate=arguments.discriminator_learning_rate,
                     discriminator_base_channels=arguments.discriminator_base_channels,
@@ -777,6 +782,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     mixed_precision=arguments.mixed_precision,
                     num_workers=arguments.num_workers,
                     seed=arguments.seed,
+                    pipeline_version=arguments.pipeline_version,
                 )
             )
         except (RuntimeError, ValueError, OSError) as exc:

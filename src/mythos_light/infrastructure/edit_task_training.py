@@ -45,11 +45,15 @@ class EditTaskObjective(nn.Module):
         ssim_weight: float,
         outside_weight: float,
         style_weight: float,
+        edge_weight: float,
+        replacement_weight: float,
     ) -> None:
         super().__init__()
         self._ssim_weight = ssim_weight
         self._outside_weight = outside_weight
         self._style_weight = style_weight
+        self._edge_weight = edge_weight
+        self._replacement_weight = replacement_weight
 
     def forward(
         self,
@@ -57,19 +61,59 @@ class EditTaskObjective(nn.Module):
         target: Tensor,
         mask: Tensor,
         style: Tensor,
-    ) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
+        task_id: Tensor,
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor]:
         absolute_error = (prediction - target).abs()
         masked_mae = masked_mean(absolute_error, mask)
         outside_mae = masked_mean(absolute_error, 1.0 - mask)
         ssim = masked_ssim(prediction, target, mask)
         style_distance = masked_style_distance(prediction, style, mask)
+        edge_distance = masked_edge_distance(prediction, target, mask)
+        replacement_selector = (task_id == int(EditTask.REPLACE)).to(
+            dtype=mask.dtype
+        )[:, None, None, None]
+        replacement_fidelity = masked_mean(
+            absolute_error,
+            mask * replacement_selector,
+        )
         loss = (
             masked_mae
             + self._ssim_weight * (1.0 - ssim)
             + self._outside_weight * outside_mae
             + self._style_weight * style_distance
+            + self._edge_weight * edge_distance
+            + self._replacement_weight * replacement_fidelity
         )
-        return loss, masked_mae, outside_mae, ssim, style_distance
+        return (
+            loss,
+            masked_mae,
+            outside_mae,
+            ssim,
+            style_distance,
+            edge_distance,
+            replacement_fidelity,
+        )
+
+
+def masked_edge_distance(prediction: Tensor, target: Tensor, mask: Tensor) -> Tensor:
+    prediction = prediction.float()
+    target = target.float()
+    mask = mask.float()
+    horizontal = (
+        (prediction[:, :, :, 1:] - prediction[:, :, :, :-1])
+        - (target[:, :, :, 1:] - target[:, :, :, :-1])
+    ).abs()
+    vertical = (
+        (prediction[:, :, 1:, :] - prediction[:, :, :-1, :])
+        - (target[:, :, 1:, :] - target[:, :, :-1, :])
+    ).abs()
+    horizontal_mask = torch.maximum(mask[:, :, :, 1:], mask[:, :, :, :-1])
+    vertical_mask = torch.maximum(mask[:, :, 1:, :], mask[:, :, :-1, :])
+    result: Tensor = 0.5 * (
+        masked_mean(horizontal, horizontal_mask)
+        + masked_mean(vertical, vertical_mask)
+    )
+    return result
 
 
 def _masked_stats(image: Tensor, mask: Tensor) -> tuple[Tensor, Tensor, Tensor]:
@@ -266,6 +310,8 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
             config.ssim_weight,
             config.outside_weight,
             config.style_weight,
+            config.edge_weight,
+            config.replacement_weight,
         )
         discriminator = TaskConditionedPatchDiscriminator(
             base_channels=config.discriminator_base_channels
@@ -355,6 +401,8 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                 discriminator_loss=training["discriminator"],
                 eval_adversarial=evaluation["adversarial"],
                 perceptual_distance=evaluation["perceptual"],
+                edge_distance=evaluation["edge"],
+                replacement_fidelity=evaluation["replacement_fidelity"],
             )
             history.append(metrics)
             print(json.dumps(asdict(metrics)), flush=True)
@@ -417,7 +465,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
         grad_scaler: torch.cuda.amp.GradScaler | None = None,
     ) -> None:
         payload: dict[str, Any] = {
-            "schema_version": 1,
+            "schema_version": 2,
             "epoch": epoch,
             "best_loss": best_loss,
             "signature": cls._training_signature(config),
@@ -454,13 +502,15 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
             dict[str, Any],
             torch.load(source, map_location=device, weights_only=True),
         )
-        if payload.get("schema_version") != 1:
-            raise ValueError("Versión de estado de entrenamiento no compatible.")
-        signature = cast(dict[str, int], payload.get("signature", {}))
-        signature.setdefault("mixed_precision", 0)
+        if payload.get("schema_version") != 2:
+            raise ValueError(
+                "El checkpoint pertenece al pipeline editor-v1 y no puede "
+                "reanudar editor-v2. Consérvalo como baseline e inicia otro output."
+            )
+        signature = cast(dict[str, int | float], payload.get("signature", {}))
         if signature != cls._training_signature(config):
             raise ValueError(
-                "El estado no coincide con resolución, discriminador, balance o AMP."
+                "El estado no coincide con la configuración completa de entrenamiento."
             )
         model.load_state_dict(payload["generator"])
         discriminator.load_state_dict(payload["discriminator"])
@@ -489,12 +539,26 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
         return epoch + 1, float(payload["best_loss"]), history
 
     @staticmethod
-    def _training_signature(config: EditTaskTrainingConfig) -> dict[str, int]:
+    def _training_signature(config: EditTaskTrainingConfig) -> dict[str, int | float]:
         return {
+            "pipeline_version": config.pipeline_version,
             "image_size": config.image_size,
+            "batch_size": config.batch_size,
+            "train_samples": config.train_samples,
+            "eval_samples": config.eval_samples,
+            "learning_rate": config.learning_rate,
+            "ssim_weight": config.ssim_weight,
+            "outside_weight": config.outside_weight,
+            "style_weight": config.style_weight,
+            "perceptual_weight": config.perceptual_weight,
+            "edge_weight": config.edge_weight,
+            "replacement_weight": config.replacement_weight,
+            "adversarial_weight": config.adversarial_weight,
+            "discriminator_learning_rate": config.discriminator_learning_rate,
             "discriminator_base_channels": config.discriminator_base_channels,
             "balanced_sampling": int(config.balanced_sampling),
             "mixed_precision": int(config.mixed_precision),
+            "seed": config.seed,
         }
 
     @staticmethod
@@ -587,11 +651,12 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                     batch["condition_image"],
                     batch["style_image"],
                 )
-                reconstruction_loss, _, _, _, _ = objective(
+                reconstruction_loss, _, _, _, _, _, _ = objective(
                     output.image,
                     batch["target_image"],
                     batch["edit_mask"],
                     batch["style_image"],
+                    batch["task_id"],
                 )
                 perceptual_distance = perceptual_objective(
                     output.image,
@@ -684,6 +749,8 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
             "style_distance": 0.0,
             "adversarial": 0.0,
             "perceptual": 0.0,
+            "edge": 0.0,
+            "replacement_fidelity": 0.0,
         }
         task_totals = {task: 0.0 for task in EditTask}
         task_counts = {task: 0 for task in EditTask}
@@ -701,11 +768,20 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                         batch["condition_image"],
                         batch["style_image"],
                     )
-                    loss, mae, outside, ssim, style_distance = objective(
+                    (
+                        loss,
+                        mae,
+                        outside,
+                        ssim,
+                        style_distance,
+                        edge_distance,
+                        replacement_fidelity,
+                    ) = objective(
                         output.image,
                         batch["target_image"],
                         batch["edit_mask"],
                         batch["style_image"],
+                        batch["task_id"],
                     )
                     perceptual_distance = perceptual_objective(
                         output.image,
@@ -732,6 +808,8 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                     ("style_distance", style_distance),
                     ("adversarial", adversarial),
                     ("perceptual", perceptual_distance),
+                    ("edge", edge_distance),
+                    ("replacement_fidelity", replacement_fidelity),
                 ):
                     totals[name] += float(value) * batch_size
                 self._accumulate_task_mae(output.image, batch, task_totals, task_counts)
@@ -837,6 +915,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                     ("G total train", "train_loss", "#2563eb"),
                     ("Eval supervisada", "eval_loss", "#059669"),
                     ("Perceptual", "perceptual_distance", "#d97706"),
+                    ("Bordes", "edge_distance", "#db2777"),
                 ),
             ),
             (
@@ -853,6 +932,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                     ("Inpainting", "inpaint_mae", "#0891b2"),
                     ("Eliminar", "remove_mae", "#be123c"),
                     ("Reemplazar", "replace_mae", "#4f46e5"),
+                    ("Fidelidad reemplazo", "replacement_fidelity", "#65a30d"),
                 ),
             ),
         )

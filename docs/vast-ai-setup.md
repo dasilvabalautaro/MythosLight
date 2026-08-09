@@ -15,6 +15,10 @@ Esta guía lleva una instancia vacía hasta un candidato evaluado de Mythos Ligh
 Los comandos se ejecutan desde la raíz clonada del repositorio. Los nombres que
 empiezan por `TU_` o terminan en `_ID` son marcadores que hay que sustituir.
 
+Esta revisión ejecuta exclusivamente `editor-v2`. El checkpoint `editor-v1`
+queda como baseline visual y su estado no es reanudable con el pipeline v2;
+consulta [`editor-v2.md`](editor-v2.md) para la evidencia y la migración.
+
 ### Qué entrenamiento es el principal
 
 La corrida pagada principal es `train-edit-tasks`: SegFormer + generador
@@ -641,7 +645,7 @@ python scripts/preflight_vast.py \
   --manifest data/edit_tasks/editor_tasks_v2/task-manifest.json \
   --train-samples 150000 --eval-samples 6000 \
   --min-vram-gib 20 --min-free-disk-gib 80 \
-  --output artifacts/environment/preflight-editor-v1.json
+  --output artifacts/environment/preflight-editor-v2.json
 ```
 
 Debe terminar con `"ready": true` y verificar la existencia de todos los
@@ -649,38 +653,38 @@ archivos referenciados por el manifiesto.
 
 ## 4. Smoke test GPU obligatorio
 
-No lances 50 épocas directamente. Primero valida el ciclo completo con un
+No lances la corrida de cinco épocas directamente. Primero valida el ciclo completo con un
 directorio separado:
 
 ```bash
-python -m mythos_light train-edit-tasks \
-  --model-path models/segformer-b0-ade-512 \
-  --manifest data/edit_tasks/editor_tasks_v2/task-manifest.json \
-  --output-dir artifacts/edit-tasks/gpu-smoke \
-  --image-size 64 --epochs 1 --batch-size 2 \
-  --train-samples 96 --eval-samples 30 \
-  --learning-rate 0.0002 \
-  --perceptual-weight 0.05 --adversarial-weight 0.02 \
-  --discriminator-learning-rate 0.0001 \
-  --checkpoint-every 1 --balanced-sampling \
-  --require-cuda --mixed-precision --num-workers 2 --seed 42
+export MYTHOS_PYTHON=/venv/main/bin/python
+source configs/vast-editor-v2.env
+export MYTHOS_RUN_NAME="gpu-smoke-v2"
+export MYTHOS_IMAGE_SIZE="64"
+export MYTHOS_EPOCHS="1"
+export MYTHOS_BATCH_SIZE="2"
+export MYTHOS_TRAIN_SAMPLES="96"
+export MYTHOS_EVAL_SAMPLES="30"
+export MYTHOS_NUM_WORKERS="2"
+export MYTHOS_RESUME="never"
+bash scripts/train_vast.sh
 ```
 
 La opción `--require-cuda` aborta antes de entrenar si el selector no devuelve
 CUDA. `--mixed-precision` sólo se acepta junto con esa protección. Comprueba:
 
 ```bash
-test -f artifacts/edit-tasks/gpu-smoke/task-editor.safetensors
-test -f artifacts/edit-tasks/gpu-smoke/task-discriminator.safetensors
-test -f artifacts/edit-tasks/gpu-smoke/training-state-latest.pt
-test -f artifacts/edit-tasks/gpu-smoke/training-costs.svg
+test -f artifacts/edit-tasks/gpu-smoke-v2/task-editor.safetensors
+test -f artifacts/edit-tasks/gpu-smoke-v2/task-discriminator.safetensors
+test -f artifacts/edit-tasks/gpu-smoke-v2/training-state-latest.pt
+test -f artifacts/edit-tasks/gpu-smoke-v2/training-costs.svg
 
-python - <<'PY'
+"$MYTHOS_PYTHON" - <<'PY'
 import json
 from pathlib import Path
 
 metrics = json.loads(
-    Path("artifacts/edit-tasks/gpu-smoke/training-metrics.json").read_text()
+    Path("artifacts/edit-tasks/gpu-smoke-v2/training-metrics.json").read_text()
 )
 assert metrics["history"][-1]["outside_mae"] == 0.0
 print(metrics["history"][-1])
@@ -696,8 +700,8 @@ La existencia de un `.pt` no demuestra que se pueda restaurar. Haz una prueba
 de dos etapas con el lanzador:
 
 ```bash
-source configs/vast-editor-v1.env
-export MYTHOS_RUN_NAME="gpu-resume-smoke"
+source configs/vast-editor-v2.env
+export MYTHOS_RUN_NAME="gpu-resume-smoke-v2"
 export MYTHOS_IMAGE_SIZE="64"
 export MYTHOS_EPOCHS="1"
 export MYTHOS_BATCH_SIZE="2"
@@ -715,12 +719,12 @@ bash scripts/train_vast.sh
 Confirma que el historial contiene exactamente las épocas 1 y 2:
 
 ```bash
-python - <<'PY'
+"$MYTHOS_PYTHON" - <<'PY'
 import json
 from pathlib import Path
 
 payload = json.loads(
-    Path("artifacts/edit-tasks/gpu-resume-smoke/training-metrics.json").read_text()
+    Path("artifacts/edit-tasks/gpu-resume-smoke-v2/training-metrics.json").read_text()
 )
 assert [row["epoch"] for row in payload["history"]] == [1, 2]
 print("Reanudación verificada")
@@ -729,12 +733,12 @@ PY
 
 ## 5. Calibrar batch y workers
 
-El perfil versionado está en `configs/vast-editor-v1.env`. Para probar la
+El perfil versionado está en `configs/vast-editor-v2.env`. Para probar la
 configuración de 256 px durante una época corta:
 
 ```bash
-source configs/vast-editor-v1.env
-export MYTHOS_RUN_NAME="calibration-b4"
+source configs/vast-editor-v2.env
+export MYTHOS_RUN_NAME="calibration-v2-b4"
 export MYTHOS_EPOCHS="1"
 export MYTHOS_TRAIN_SAMPLES="3000"
 export MYTHOS_EVAL_SAMPLES="300"
@@ -746,7 +750,7 @@ En otra sesión SSH observa:
 
 ```bash
 watch -n 2 nvidia-smi
-tail -f artifacts/edit-tasks/calibration-b4/training.log
+tail -f artifacts/edit-tasks/calibration-v2-b4/training.log
 ```
 
 Objetivo práctico: GPU ocupada de forma sostenida, sin OOM y sin disco o RAM al
@@ -762,7 +766,7 @@ Abre una sesión persistente. Si `tmux` está instalado:
 ```bash
 tmux new -s mythos-training
 cd /workspace/MythosLight
-source configs/vast-editor-v1.env
+source configs/vast-editor-v2.env
 bash scripts/train_vast.sh
 ```
 
@@ -774,9 +778,10 @@ tmux attach -t mythos-training
 
 El perfil principal fija:
 
-- 256 px, batch 4, 50 épocas;
+- 256 px, batch 4, cinco épocas antes de una nueva revisión visual;
 - 150 000 recetas train y 6 000 test por época;
-- generador `2e-4`, discriminador `1e-4`;
+- generador `2e-4`, discriminador `5e-5` con 16 canales base;
+- estilo fotográfico (`style_weight=0`), bordes `0.1` y fidelidad de reemplazo `0.25`;
 - muestreo balanceado por tarea/clase;
 - AMP FP16 con `GradScaler` persistido;
 - ocho workers, pinned memory y copias CUDA no bloqueantes;
@@ -791,7 +796,7 @@ CPU/FP32/0 workers; el comportamiento GPU sólo se activa explícitamente.
 
 ```bash
 watch -n 2 nvidia-smi
-tail -f artifacts/edit-tasks/editor-v1/training.log
+tail -f artifacts/edit-tasks/editor-v2/training.log
 df -h /workspace
 ```
 
@@ -799,7 +804,7 @@ Al terminar cada época debe aparecer una línea JSON con pérdidas, MAE por tar
 SSIM, distancia perceptual, adversarial y segundos. También deben actualizarse:
 
 ```text
-artifacts/edit-tasks/editor-v1/
+artifacts/edit-tasks/editor-v2/
 ├── task-editor.safetensors             # mejor generador supervisado
 ├── task-discriminator.safetensors      # discriminador asociado al mejor
 ├── training-state-latest.pt            # estado actual reanudable
@@ -822,19 +827,20 @@ Al reiniciar la misma instancia:
 ```bash
 cd /workspace/MythosLight
 git status --short
-source configs/vast-editor-v1.env
+source configs/vast-editor-v2.env
 export MYTHOS_RESUME="required"
 bash scripts/train_vast.sh
 ```
 
 El lanzador exige que existan juntos estado, generador y discriminador. No
 mezcla un directorio parcialmente restaurado. `MYTHOS_EPOCHS` significa total:
-si el estado terminó en 32 y el perfil dice 50, continúa en 33 y acaba en 50.
-Para extender a 75:
+si el estado terminó en 3 y el perfil dice 5, continúa en 4 y acaba en 5.
+No extiendas más allá de cinco sin revisar métricas y muestras. Si esa revisión
+autoriza llegar a 10:
 
 ```bash
-source configs/vast-editor-v1.env
-export MYTHOS_EPOCHS="75"
+source configs/vast-editor-v2.env
+export MYTHOS_EPOCHS="10"
 export MYTHOS_RESUME="required"
 bash scripts/train_vast.sh
 ```
@@ -855,10 +861,10 @@ el directorio de la corrida; `vastai copy` usa rsync y admite instancias
 detenidas:
 
 ```bash
-mkdir -p vast-backups/editor-v1
+mkdir -p vast-backups/editor-v2
 vastai copy \
-  C.TU_INSTANCE_ID:/workspace/MythosLight/artifacts/edit-tasks/editor-v1/ \
-  local:vast-backups/editor-v1/
+  C.TU_INSTANCE_ID:/workspace/MythosLight/artifacts/edit-tasks/editor-v2/ \
+  local:vast-backups/editor-v2/
 ```
 
 Para cientos de gigabytes usa almacenamiento de objetos o Cloud Sync; el SSH
@@ -868,7 +874,7 @@ documenta formatos, costos de red y alternativas en
 
 Conserva al menos:
 
-- todo `artifacts/edit-tasks/editor-v1/`;
+- todo `artifacts/edit-tasks/editor-v2/`;
 - `artifacts/environment/`;
 - manifiestos bajo `data/`, no necesariamente todas las imágenes en cada copia;
 - suite de regresión y sus baselines;
@@ -881,9 +887,9 @@ Conserva al menos:
 ```bash
 python -m mythos_light evaluate-edit-tasks \
   --model-path models/segformer-b0-ade-512 \
-  --checkpoint artifacts/edit-tasks/editor-v1/task-editor.safetensors \
+  --checkpoint artifacts/edit-tasks/editor-v2/task-editor.safetensors \
   --manifest data/edit_tasks/editor_tasks_v2/task-manifest.json \
-  --output-dir artifacts/edit-tasks/editor-v1/advanced-evaluation \
+  --output-dir artifacts/edit-tasks/editor-v2/advanced-evaluation \
   --image-size 256 --batch-size 4 --samples 6000 \
   --kid-subset-size 50 \
   --standard-metrics --pose-metrics
@@ -903,9 +909,9 @@ python -m mythos_light prepare-regression-suite \
 
 python -m mythos_light evaluate-regression-suite \
   --model-path models/segformer-b0-ade-512 \
-  --checkpoint artifacts/edit-tasks/editor-v1/task-editor.safetensors \
+  --checkpoint artifacts/edit-tasks/editor-v2/task-editor.safetensors \
   --suite-manifest data/regression/editor-regression-v1/regression-manifest.json \
-  --output-dir artifacts/regression/editor-v1 \
+  --output-dir artifacts/regression/editor-v2 \
   --image-size 256 --batch-size 4
 ```
 
@@ -915,16 +921,16 @@ resultado en baseline.
 
 ### Revisión humana
 
-Entrega únicamente `artifacts/regression/editor-v1/human-review/`. Retén
+Entrega únicamente `artifacts/regression/editor-v2/human-review/`. Retén
 `review-mapping.json`. Cuando regresen las planillas:
 
 ```bash
 python -m mythos_light summarize-human-evaluation \
   --scores reviews/reviewer-a.csv \
   --scores reviews/reviewer-b.csv \
-  --review-mapping artifacts/regression/editor-v1/review-mapping.json \
-  --regression-results artifacts/regression/editor-v1/regression-results.json \
-  --output-dir artifacts/regression/editor-v1/human-summary \
+  --review-mapping artifacts/regression/editor-v2/review-mapping.json \
+  --regression-results artifacts/regression/editor-v2/regression-results.json \
+  --output-dir artifacts/regression/editor-v2/human-summary \
   --bootstrap-resamples 2000 --seed 42
 ```
 
@@ -935,20 +941,20 @@ Desde la máquina local:
 ```bash
 vastai copy \
   C.TU_INSTANCE_ID:/workspace/MythosLight/artifacts/ \
-  local:vast-backups/editor-v1/artifacts/
+  local:vast-backups/editor-v2/artifacts/
 
 vastai copy \
   C.TU_INSTANCE_ID:/workspace/MythosLight/data/regression/ \
-  local:vast-backups/editor-v1/regression/
+  local:vast-backups/editor-v2/regression/
 ```
 
 Verifica localmente que existan y abran:
 
 ```bash
-test -f vast-backups/editor-v1/artifacts/edit-tasks/editor-v1/task-editor.safetensors
-test -f vast-backups/editor-v1/artifacts/edit-tasks/editor-v1/training-metrics.json
-test -f vast-backups/editor-v1/artifacts/edit-tasks/editor-v1/training-costs.svg
-test -f vast-backups/editor-v1/artifacts/regression/editor-v1/regression-results.json
+test -f vast-backups/editor-v2/artifacts/edit-tasks/editor-v2/task-editor.safetensors
+test -f vast-backups/editor-v2/artifacts/edit-tasks/editor-v2/training-metrics.json
+test -f vast-backups/editor-v2/artifacts/edit-tasks/editor-v2/training-costs.svg
+test -f vast-backups/editor-v2/artifacts/regression/editor-v2/regression-results.json
 ```
 
 Luego detén si deseas conservar el disco temporalmente:

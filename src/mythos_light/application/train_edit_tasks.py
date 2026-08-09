@@ -28,6 +28,8 @@ class TrainEditTasks:
             or config.outside_weight < 0
             or config.style_weight < 0
             or config.perceptual_weight < 0
+            or config.edge_weight < 0
+            or config.replacement_weight < 0
             or config.adversarial_weight < 0
         ):
             raise ValueError("Los pesos y learning_rate no pueden ser negativos.")
@@ -37,6 +39,8 @@ class TrainEditTasks:
             raise ValueError("checkpoint_every debe ser positivo.")
         if config.num_workers < 0:
             raise ValueError("num_workers no puede ser negativo.")
+        if config.pipeline_version != 2:
+            raise ValueError("Esta versión del código sólo entrena pipeline_version=2.")
         if config.mixed_precision and not config.require_cuda:
             raise ValueError("mixed_precision requiere require_cuda para evitar CPU accidental.")
         if config.resume_from is not None and not config.resume_from.expanduser().is_file():

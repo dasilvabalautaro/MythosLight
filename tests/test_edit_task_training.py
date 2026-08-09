@@ -21,6 +21,7 @@ from mythos_light.infrastructure.edit_task_training import (  # noqa: E402
     SegformerMultiScalePerceptualLoss,
     TaskConditionedPatchDiscriminator,
     balanced_sampling_weights,
+    masked_edge_distance,
     masked_patch_lsgan_loss,
     masked_style_distance,
 )
@@ -52,11 +53,14 @@ def test_task_objective_is_zero_for_identical_images() -> None:
     mask = torch.zeros(2, 1, 64, 64)
     mask[:, :, 16:48, 16:48] = 1.0
 
-    loss, masked, outside, ssim, style = EditTaskObjective(0.1, 10.0, 0.0)(
+    loss, masked, outside, ssim, style, edge, replacement = EditTaskObjective(
+        0.1, 10.0, 0.0, 0.1, 0.25
+    )(
         image,
         image,
         mask,
         image,
+        torch.tensor([0, 2]),
     )
 
     assert float(loss) == pytest.approx(0.0, abs=1e-6)
@@ -64,6 +68,30 @@ def test_task_objective_is_zero_for_identical_images() -> None:
     assert float(outside) == 0.0
     assert float(ssim) == pytest.approx(1.0, abs=1e-6)
     assert float(style) >= 0.0
+    assert float(edge) == 0.0
+    assert float(replacement) == 0.0
+
+
+def test_edge_distance_and_replacement_weight_penalize_blurred_objects() -> None:
+    prediction = torch.zeros(2, 3, 32, 32)
+    target = torch.zeros_like(prediction)
+    target[:, :, 8:24, 8:24] = 1.0
+    mask = torch.zeros(2, 1, 32, 32)
+    mask[:, :, 8:24, 8:24] = 1.0
+
+    edge = masked_edge_distance(prediction, target, mask)
+    objective = EditTaskObjective(0.0, 0.0, 0.0, 0.0, 1.0)
+    loss, *_, replacement = objective(
+        prediction,
+        target,
+        mask,
+        target,
+        torch.tensor([0, 2]),
+    )
+
+    assert float(edge) > 0.0
+    assert float(replacement) > 0.0
+    assert float(loss) > 1.0
 
 
 def test_style_distance_detects_a_different_reference() -> None:
@@ -152,6 +180,8 @@ def test_task_cost_chart_contains_all_three_panels(tmp_path: Path) -> None:
     assert "Reconstrucción" in content
     assert "Adversarial local" in content
     assert "MAE por tarea" in content
+    assert "Bordes" in content
+    assert "Fidelidad reemplazo" in content
 
 
 class _FeaturePyramid(torch.nn.Module):
@@ -281,6 +311,18 @@ def test_training_state_round_trip_restores_models_and_history(
     for name, value in generator.state_dict().items():
         assert torch.equal(value, expected[name])
     assert not (tmp_path / ".training-state-latest.pt.tmp").exists()
+
+    with pytest.raises(ValueError, match="configuración completa"):
+        SegformerEditTaskTrainingEngine._restore_training_state(
+            state_path,
+            replace(config, edge_weight=0.2),
+            generator,  # type: ignore[arg-type]
+            discriminator,
+            generator_optimizer,
+            discriminator_optimizer,
+            loader_generator,
+            "cpu",
+        )
 
 
 def test_training_engine_creates_and_resumes_complete_state(

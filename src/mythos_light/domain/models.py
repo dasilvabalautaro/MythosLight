@@ -298,11 +298,13 @@ class EditTaskTrainingConfig:
     learning_rate: float = 1e-3
     ssim_weight: float = 0.1
     outside_weight: float = 10.0
-    style_weight: float = 0.05
+    style_weight: float = 0.0
     perceptual_weight: float = 0.05
+    edge_weight: float = 0.1
+    replacement_weight: float = 0.25
     adversarial_weight: float = 0.02
-    discriminator_learning_rate: float = 1e-4
-    discriminator_base_channels: int = 32
+    discriminator_learning_rate: float = 5e-5
+    discriminator_base_channels: int = 16
     resume_from: Path | None = None
     checkpoint_every: int = 1
     balanced_sampling: bool = True
@@ -310,6 +312,7 @@ class EditTaskTrainingConfig:
     mixed_precision: bool = False
     num_workers: int = 0
     seed: int = 42
+    pipeline_version: int = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,6 +332,8 @@ class EditTaskEpochMetrics:
     discriminator_loss: float = 0.0
     eval_adversarial: float = 0.0
     perceptual_distance: float = 0.0
+    edge_distance: float = 0.0
+    replacement_fidelity: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)

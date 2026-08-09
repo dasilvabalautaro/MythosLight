@@ -20,6 +20,10 @@ La guía incluye selección de oferta, descargas oficiales, preflight CUDA,
 perfil versionado, smoke test, calibración, entrenamiento AMP reanudable,
 evaluación y copia externa antes de destruir la instancia.
 
+La revisión visual de cinco épocas y el diseño correctivo del nuevo pipeline
+están documentados en [`docs/editor-v2.md`](docs/editor-v2.md). `editor-v1` se
+conserva como baseline y no debe reanudarse con el código v2.
+
 ## Instalación y descarga
 
 ```bash
@@ -150,10 +154,12 @@ python -m mythos_light prepare-open-images-cutouts \
   --annotations-csv data/sources/open-images/annotations/train-masks-data.csv
 ```
 
-El entrenamiento por tareas combina reconstrucción enmascarada, estilo y un
-PatchGAN local condicionado por máscara/tarea. Además usa las cuatro escalas
-SegFormer como pérdida perceptual y armoniza color/bordes de los objetos
-sintéticos. Produce checkpoints separados, métricas, muestras,
+El entrenamiento task-aware v2 combina reconstrucción enmascarada, fidelidad
+de bordes/reemplazo y un PatchGAN local condicionado por máscara/tarea. Además
+usa las cuatro escalas SegFormer como pérdida perceptual y armoniza
+color/bordes de los objetos sintéticos. La presión artística queda separada de
+los targets fotográficos hasta disponer de una ruta de estilo explícita.
+Produce checkpoints separados, métricas, muestras,
 `training-costs.svg` y `training-state-latest.pt` para reanudar.
 
 La [evaluación avanzada](docs/advanced-evaluation.md) añade mIoU semántico dentro

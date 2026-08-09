@@ -110,6 +110,16 @@ def test_task_manifest_and_loader_cover_all_three_tasks(tmp_path: Path) -> None:
             sample["target_image"] * outside,
             atol=2 / 255,
         )
+    replacement = next(
+        sample
+        for sample in samples
+        if int(sample["task_id"]) == int(EditTask.REPLACE)
+    )
+    condition_pixels = replacement["condition_image"].abs().sum(dim=0) > 0
+    assert bool(condition_pixels.any())
+    assert bool(
+        torch.all(condition_pixels <= replacement["edit_mask"].squeeze(0).bool())
+    )
 
 
 def test_failed_manifest_preparation_does_not_leave_partial_target(tmp_path: Path) -> None:

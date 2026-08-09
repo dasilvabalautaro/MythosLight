@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import random
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, cast
@@ -28,6 +28,13 @@ TASK_NAMES = {
     EditTask.REMOVE: "remove",
     EditTask.REPLACE: "replace",
 }
+
+
+@dataclass(frozen=True, slots=True)
+class ObjectPlacement:
+    maximum_side: int
+    horizontal_fraction: float
+    vertical_fraction: float
 
 
 def _cutout_labels(directory: Path) -> dict[str, str]:
@@ -336,22 +343,27 @@ class TaskAwareEditDataset(Dataset[EditBatch]):
             target = background
             source = background * (1.0 - mask)
         elif task == EditTask.REMOVE:
+            placement = self._placement(seed)
             source, mask, _ = self._composite(
                 background,
                 Path(str(record["object_a"])),
                 seed,
+                placement,
             )
             target = background
         else:
+            placement = self._placement(seed)
             source, source_mask, _ = self._composite(
                 background,
                 Path(str(record["object_a"])),
                 seed,
+                placement,
             )
             target, target_mask, condition = self._composite(
                 background,
                 Path(str(record["object_b"])),
                 seed,
+                placement,
             )
             mask = torch.maximum(source_mask, target_mask)
         return {
@@ -378,16 +390,15 @@ class TaskAwareEditDataset(Dataset[EditBatch]):
         background: Tensor,
         cutout_path: Path,
         seed: int,
+        placement: ObjectPlacement,
     ) -> tuple[Tensor, Tensor, Tensor]:
-        generator = random.Random(seed)
         background_image = self._to_pil(background).convert("RGBA")
         with Image.open(cutout_path) as raw:
             cutout = raw.convert("RGBA")
-        maximum_side = generator.randint(
-            max(8, self._image_size // 4),
-            max(9, self._image_size // 2),
+        ratio = min(
+            placement.maximum_side / cutout.width,
+            placement.maximum_side / cutout.height,
         )
-        ratio = min(maximum_side / cutout.width, maximum_side / cutout.height)
         resized = cutout.resize(
             (
                 max(1, round(cutout.width * ratio)),
@@ -395,8 +406,10 @@ class TaskAwareEditDataset(Dataset[EditBatch]):
             ),
             Image.Resampling.LANCZOS,
         )
-        left = generator.randint(0, self._image_size - resized.width)
-        top = generator.randint(0, self._image_size - resized.height)
+        left = round(
+            (self._image_size - resized.width) * placement.horizontal_fraction
+        )
+        top = round((self._image_size - resized.height) * placement.vertical_fraction)
         background_crop = background_image.crop(
             (left, top, left + resized.width, top + resized.height)
         )
@@ -408,16 +421,24 @@ class TaskAwareEditDataset(Dataset[EditBatch]):
         condition_canvas = Image.new("RGBA", background_image.size, (0, 0, 0, 0))
         condition_canvas.alpha_composite(
             resized,
-            (
-                (self._image_size - resized.width) // 2,
-                (self._image_size - resized.height) // 2,
-            ),
+            (left, top),
         )
         condition = pil_to_tensor(condition_canvas.convert("RGB")).float().div(255.0)
         return (
             pil_to_tensor(composed).float().div(255.0),
             mask,
             condition,
+        )
+
+    def _placement(self, seed: int) -> ObjectPlacement:
+        generator = random.Random(seed)
+        return ObjectPlacement(
+            maximum_side=generator.randint(
+                max(8, self._image_size // 4),
+                max(9, self._image_size // 2),
+            ),
+            horizontal_fraction=generator.random(),
+            vertical_fraction=generator.random(),
         )
 
     @staticmethod

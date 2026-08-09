@@ -106,6 +106,12 @@ def test_vast_launcher_dry_run_exposes_gpu_safety_options(tmp_path: Path) -> Non
     assert "--checkpoint-every 1" in completed.stdout
     assert "Python:" in completed.stdout
     assert "-m mythos_light train-edit-tasks" in completed.stdout
+    assert "--style-weight 0" in completed.stdout
+    assert "--edge-weight 0.1" in completed.stdout
+    assert "--replacement-weight 0.25" in completed.stdout
+    assert "--discriminator-learning-rate 0.00005" in completed.stdout
+    assert "--discriminator-base-channels 16" in completed.stdout
+    assert "--pipeline-version 2" in completed.stdout
 
 
 def test_vast_launcher_rejects_an_unavailable_python(tmp_path: Path) -> None:

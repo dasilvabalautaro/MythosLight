@@ -121,11 +121,13 @@ python -m mythos_light train-edit-tasks \
   --checkpoint-every 1
 ```
 
-La pérdida actual combina MAE dentro de la máscara, SSIM enmascarado y una
-penalización fuera de máscara. También compara media, desviación y matriz de
-Gram entre la región generada y la referencia Monet; su peso se controla con
-`--style-weight` y se registra como `style_distance`. Registra MAE separado para
-inpainting, eliminación y reemplazo, y guarda:
+La pérdida actual combina MAE dentro de la máscara, SSIM enmascarado, bordes y
+una penalización fuera de máscara. `editor-v2` añade fidelidad supervisada para
+reemplazo y alinea espacialmente su condición con el objeto target. El perfil
+fotográfico fija `--style-weight 0`: la comparación Monet sigue disponible,
+pero no compite con el target conocido hasta que exista una ruta explícita con
+targets estilizados. Registra MAE separado para inpainting, eliminación y
+reemplazo, además de `edge_distance` y `replacement_fidelity`, y guarda:
 
 - `task-editor.safetensors`;
 - `task-discriminator.safetensors`;
