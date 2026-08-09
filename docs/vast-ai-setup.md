@@ -977,6 +977,7 @@ vastai destroy instance TU_INSTANCE_ID
 | Pérdidas NaN/Inf | Detener, conservar estado/log, reducir LR o desactivar AMP en una corrida diagnóstica nueva. |
 | FID/KID falla al inicio | Confirmar extra `evaluation`, acceso de red y caché; no reducir muestras para ocultarlo. |
 | `Decompressed data too large for PngImagePlugin.MAX_TEXT_CHUNK` | Actualizar Mythos Light: el preparador omite únicamente el PNG cuyo metadato comprimido excede el límite seguro de Pillow. Si una versión anterior dejó `data/edit_tasks/editor_tasks_v2` vacío, eliminarlo con `rmdir` y repetir; no elevar globalmente `MAX_TEXT_CHUNK`. |
+| `scripts/train_vast.sh: python: command not found` | Actualizar Mythos Light. `vast_env.sh` resuelve un ejecutable real `python3`/`python` y el lanzador imprime la ruta seleccionada; un alias interactivo no es suficiente. |
 | SSH se desconecta | Volver a `tmux`; si el proceso murió, reanudar desde el último final de época. |
 | Host llega al límite de duración | Copiar fuera antes del vencimiento y crear otra instancia. |
 

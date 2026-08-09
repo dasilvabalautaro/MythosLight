@@ -10,8 +10,9 @@ fi
 
 cd "$PROJECT_DIR"
 source scripts/vast_env.sh
+echo "Python: $MYTHOS_PYTHON"
 
-python - <<'PY'
+"$MYTHOS_PYTHON" - <<'PY'
 try:
     import torch
     import torchvision
@@ -32,11 +33,11 @@ print(f"GPU: {torch.cuda.get_device_name(0)}")
 print(f"VRAM: {torch.cuda.get_device_properties(0).total_memory / 2**30:.1f} GiB")
 PY
 
-python -m pip install --upgrade pip
-python -m pip install -e '.[gpu,evaluation,datasets,dev]'
+"$MYTHOS_PYTHON" -m pip install --upgrade pip
+"$MYTHOS_PYTHON" -m pip install -e '.[gpu,evaluation,datasets,dev]'
 
 # La instalación del proyecto no debe reemplazar el runtime CUDA de la plantilla.
-python -m pip check
+"$MYTHOS_PYTHON" -m pip check
 
 MODEL_DIR="${MYTHOS_MODEL_DIR:-${MYTHOS_MODEL_PATH:-models/segformer-b0-ade-512}}"
 if [[ -f "$MODEL_DIR/config.json" \
@@ -44,15 +45,15 @@ if [[ -f "$MODEL_DIR/config.json" \
   && -f "$MODEL_DIR/model.safetensors" ]]; then
   echo "SegFormer ya fue restaurado en $MODEL_DIR; se omite la descarga."
 else
-  python -m mythos_light download-model --destination "$MODEL_DIR"
+  "$MYTHOS_PYTHON" -m mythos_light download-model --destination "$MODEL_DIR"
 fi
-python -m mythos_light check-model --model-path "$MODEL_DIR" --image-size 128
+"$MYTHOS_PYTHON" -m mythos_light check-model --model-path "$MODEL_DIR" --image-size 128
 
 pytest
 ruff check .
 mypy src
 
-python scripts/preflight_vast.py \
+"$MYTHOS_PYTHON" scripts/preflight_vast.py \
   --min-vram-gib "${MYTHOS_MIN_VRAM_GIB:-20}" \
   --min-free-disk-gib "${MYTHOS_MIN_FREE_DISK_GIB:-80}"
 

@@ -104,6 +104,34 @@ def test_vast_launcher_dry_run_exposes_gpu_safety_options(tmp_path: Path) -> Non
     assert "--mixed-precision" in completed.stdout
     assert "--num-workers" in completed.stdout
     assert "--checkpoint-every 1" in completed.stdout
+    assert "Python:" in completed.stdout
+    assert "-m mythos_light train-edit-tasks" in completed.stdout
+
+
+def test_vast_launcher_rejects_an_unavailable_python(tmp_path: Path) -> None:
+    project = Path(__file__).parents[1]
+    environment = os.environ.copy()
+    environment.update(
+        {
+            "MYTHOS_PROJECT_DIR": str(project),
+            "MYTHOS_OUTPUT_DIR": str(tmp_path / "run"),
+            "MYTHOS_RUN_NAME": "test-run",
+            "MYTHOS_DRY_RUN": "1",
+            "MYTHOS_PYTHON": "python-that-does-not-exist",
+        }
+    )
+
+    completed = subprocess.run(
+        ["bash", "scripts/train_vast.sh"],
+        cwd=project,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode != 0
+    assert "no se encontró un ejecutable" in completed.stderr
 
 
 def test_open_images_plan_balances_classes_and_writes_download_inputs(

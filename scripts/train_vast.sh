@@ -60,7 +60,7 @@ elif [[ -d "$MYTHOS_OUTPUT_DIR" ]] && [[ -n "$(ls -A "$MYTHOS_OUTPUT_DIR")" ]]; 
 fi
 
 MYTHOS_COMMAND=(
-  python -m mythos_light train-edit-tasks
+  "$MYTHOS_PYTHON" -m mythos_light train-edit-tasks
   --model-path "$MYTHOS_MODEL_PATH"
   --manifest "$MYTHOS_MANIFEST"
   --output-dir "$MYTHOS_OUTPUT_DIR"
@@ -90,6 +90,7 @@ fi
 
 echo "Run: $MYTHOS_RUN_NAME"
 echo "Output: $MYTHOS_OUTPUT_DIR"
+echo "Python: $MYTHOS_PYTHON"
 printf 'Comando:'
 printf ' %q' "${MYTHOS_COMMAND[@]}"
 printf '\n'
@@ -98,7 +99,7 @@ if [[ "${MYTHOS_DRY_RUN:-0}" == "1" ]]; then
   exit 0
 fi
 
-python scripts/preflight_vast.py \
+"$MYTHOS_PYTHON" scripts/preflight_vast.py \
   --model-path "$MYTHOS_MODEL_PATH" \
   --manifest "$MYTHOS_MANIFEST" \
   --train-samples "$MYTHOS_TRAIN_SAMPLES" \

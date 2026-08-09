@@ -13,4 +13,27 @@ export PYTHONUNBUFFERED=1
 export TOKENIZERS_PARALLELISM=false
 export CUDA_DEVICE_ORDER=PCI_BUS_ID
 
+MYTHOS_PYTHON_REQUESTED="${MYTHOS_PYTHON:-}"
+MYTHOS_PYTHON=""
+if [[ -n "$MYTHOS_PYTHON_REQUESTED" ]]; then
+  MYTHOS_PYTHON_CANDIDATES=("$MYTHOS_PYTHON_REQUESTED")
+else
+  MYTHOS_PYTHON_CANDIDATES=(python3 python)
+fi
+for MYTHOS_PYTHON_CANDIDATE in "${MYTHOS_PYTHON_CANDIDATES[@]}"; do
+  MYTHOS_PYTHON_PATH="$(command -v "$MYTHOS_PYTHON_CANDIDATE" 2>/dev/null || true)"
+  if [[ -n "$MYTHOS_PYTHON_PATH" && -x "$MYTHOS_PYTHON_PATH" ]]; then
+    MYTHOS_PYTHON="$MYTHOS_PYTHON_PATH"
+    break
+  fi
+done
+unset MYTHOS_PYTHON_REQUESTED MYTHOS_PYTHON_CANDIDATES
+unset MYTHOS_PYTHON_CANDIDATE MYTHOS_PYTHON_PATH
+
+if [[ -z "$MYTHOS_PYTHON" ]]; then
+  echo "Error: no se encontró un ejecutable python3 o python en PATH." >&2
+  return 1 2>/dev/null || exit 1
+fi
+export MYTHOS_PYTHON
+
 mkdir -p "$HF_HOME" "$TORCH_HOME" "$XDG_CACHE_HOME"
