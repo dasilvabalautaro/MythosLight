@@ -65,7 +65,7 @@ def _valid_cutouts(directory: Path) -> list[Path]:
                 )
                 if minimum < maximum:
                     valid.append(path)
-        except OSError:
+        except (OSError, ValueError):
             continue
     return valid
 
@@ -85,7 +85,6 @@ class EditTaskManifestRepository(EditTaskDatasetRepository):
             raise ValueError(
                 f"El destino ya existe: {target}. Usa otro dataset_name para versionar."
             )
-        target.mkdir(parents=True)
         manifest_path = target / "task-manifest.json"
         split_definitions = (
             (
@@ -150,6 +149,7 @@ class EditTaskManifestRepository(EditTaskDatasetRepository):
             "splits": [asdict(item) for item in stats],
             "records": records,
         }
+        target.mkdir(parents=True)
         manifest_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         return EditTaskDatasetArtifact(
             name=config.dataset_name,

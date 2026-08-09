@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, PngImagePlugin
 from torchvision.transforms.functional import pil_to_tensor
 
 from mythos_light.domain.models import EditTask, EditTaskDatasetConfig
@@ -33,6 +33,16 @@ def _cutout(path: Path, color: tuple[int, int, int], ellipse: bool) -> None:
     image.save(path)
 
 
+def _cutout_with_oversized_text(path: Path) -> None:
+    metadata = PngImagePlugin.PngInfo()
+    metadata.add_text(
+        "oversized",
+        "x" * (PngImagePlugin.MAX_TEXT_CHUNK + 1),
+        zip=True,
+    )
+    Image.new("RGBA", (32, 24), (255, 0, 0, 255)).save(path, pnginfo=metadata)
+
+
 def _source_dataset(root: Path) -> Path:
     for split, color in (
         ("trainA", (50, 80, 100)),
@@ -51,6 +61,7 @@ def test_task_manifest_and_loader_cover_all_three_tasks(tmp_path: Path) -> None:
     for directory in (cutout_train, cutout_test):
         _cutout(directory / "one.png", (255, 0, 0), ellipse=False)
         _cutout(directory / "two.png", (0, 255, 0), ellipse=True)
+        _cutout_with_oversized_text(directory / "oversized.png")
         (directory / "cutout-manifest.json").write_text(
             json.dumps(
                 {
@@ -75,6 +86,7 @@ def test_task_manifest_and_loader_cover_all_three_tasks(tmp_path: Path) -> None:
     manifest = json.loads(artifact.manifest_path.read_text())
     assert len(manifest["records"]["train"]) == 6
     assert {record["task"] for record in manifest["records"]["train"]} == {0, 1, 2}
+    assert all(split["cutout_images"] == 2 for split in manifest["splits"])
     dataset = TaskAwareEditDataset(artifact.manifest_path, "train", image_size=64)
     assert "inpaint:none" in dataset.sampling_groups
     assert all("unknown" not in group for group in dataset.sampling_groups)
@@ -98,6 +110,30 @@ def test_task_manifest_and_loader_cover_all_three_tasks(tmp_path: Path) -> None:
             sample["target_image"] * outside,
             atol=2 / 255,
         )
+
+
+def test_failed_manifest_preparation_does_not_leave_partial_target(tmp_path: Path) -> None:
+    source = _source_dataset(tmp_path / "source")
+    cutout_train = tmp_path / "cutout-train"
+    cutout_test = tmp_path / "cutout-test"
+    for directory in (cutout_train, cutout_test):
+        directory.mkdir()
+        _cutout_with_oversized_text(directory / "oversized.png")
+
+    with pytest.raises(ValueError, match="al menos dos PNG RGBA"):
+        EditTaskManifestRepository().prepare(
+            EditTaskDatasetConfig(
+                source_dataset_path=source,
+                cutout_train_directory=cutout_train,
+                cutout_test_directory=cutout_test,
+                output_directory=tmp_path / "tasks",
+                dataset_name="failed",
+                train_samples_per_task=2,
+                eval_samples_per_task=1,
+            )
+        )
+
+    assert not (tmp_path / "tasks" / "failed").exists()
 
 
 def test_free_form_masks_are_reproducible_and_non_empty() -> None:
