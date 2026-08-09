@@ -33,7 +33,7 @@ print(f"VRAM: {torch.cuda.get_device_properties(0).total_memory / 2**30:.1f} GiB
 PY
 
 python -m pip install --upgrade pip
-python -m pip install -e '.[gpu,evaluation,dev]'
+python -m pip install -e '.[gpu,evaluation,datasets,dev]'
 
 # La instalación del proyecto no debe reemplazar el runtime CUDA de la plantilla.
 python -m pip check

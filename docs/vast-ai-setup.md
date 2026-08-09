@@ -355,7 +355,7 @@ Este script:
 
 - importa torch y torchvision antes de instalar el proyecto;
 - exige que CUDA esté visible;
-- instala `.[gpu,evaluation,dev]`, que deliberadamente no declara torch;
+- instala `.[gpu,evaluation,datasets,dev]`, que deliberadamente no declara torch;
 - ejecuta `pip check`, pruebas, Ruff y mypy;
 - reutiliza SegFormer restaurado o lo descarga si falta, y realiza inferencia;
 - ejecuta una multiplicación real en CUDA;
@@ -418,13 +418,13 @@ Descarga desde COCO oficial:
 mkdir -p data/downloads/coco data/sources/coco
 
 curl -fL --retry 5 \
-  https://images.cocodataset.org/zips/train2017.zip \
+  https://s3.amazonaws.com/images.cocodataset.org/zips/train2017.zip \
   -o data/downloads/coco/train2017.zip
 curl -fL --retry 5 \
-  https://images.cocodataset.org/zips/val2017.zip \
+  https://s3.amazonaws.com/images.cocodataset.org/zips/val2017.zip \
   -o data/downloads/coco/val2017.zip
 curl -fL --retry 5 \
-  https://images.cocodataset.org/annotations/annotations_trainval2017.zip \
+  https://s3.amazonaws.com/images.cocodataset.org/annotations/annotations_trainval2017.zip \
   -o data/downloads/coco/annotations_trainval2017.zip
 
 unzip -q data/downloads/coco/train2017.zip -d data/sources/coco
@@ -475,7 +475,7 @@ python scripts/plan_open_images_subset.py \
 
 python scripts/plan_open_images_subset.py \
   --class-descriptions data/sources/open-images/annotations/class-descriptions-boxable.csv \
-  --search-class shoe
+  --search-class boot
 ```
 
 El inventario debe priorizar objetos que realmente se quieran quitar o
@@ -489,7 +489,8 @@ python scripts/plan_open_images_subset.py \
   --class-descriptions data/sources/open-images/annotations/class-descriptions-boxable.csv \
   --annotations data/sources/open-images/annotations/train-masks-data.csv \
   --output data/sources/open-images/plans/train \
-  --class-name Shirt --class-name Dress --class-name Footwear \
+  --split train \
+  --class-name Shirt --class-name Dress --class-name Boot \
   --class-name Handbag --class-name Hat --class-name Jeans \
   --maximum-per-class 10000 --seed 42
 
@@ -497,7 +498,8 @@ python scripts/plan_open_images_subset.py \
   --class-descriptions data/sources/open-images/annotations/class-descriptions-boxable.csv \
   --annotations data/sources/open-images/annotations/validation-masks-data.csv \
   --output data/sources/open-images/plans/validation \
-  --class-name Shirt --class-name Dress --class-name Footwear \
+  --split validation \
+  --class-name Shirt --class-name Dress --class-name Boot \
   --class-name Handbag --class-name Hat --class-name Jeans \
   --maximum-per-class 2000 --seed 43
 ```
@@ -526,8 +528,7 @@ python data/tools/openimages_downloader.py \
   --num_processes=16
 ```
 
-Descarga y extrae únicamente los archivos de máscaras cuyos sufijos aparecen
-en cada plan:
+Descarga los archivos de máscaras cuyos sufijos aparecen en cada plan:
 
 ```bash
 mkdir -p data/downloads/open-images/train-masks \
@@ -539,17 +540,29 @@ while IFS= read -r MYTHOS_SUFFIX; do
   curl -fL --retry 5 \
     "https://storage.googleapis.com/openimages/v5/train-masks/train-masks-${MYTHOS_SUFFIX}.zip" \
     -o "data/downloads/open-images/train-masks/${MYTHOS_SUFFIX}.zip"
-  unzip -q "data/downloads/open-images/train-masks/${MYTHOS_SUFFIX}.zip" \
-    -d data/sources/open-images/masks/train
 done < data/sources/open-images/plans/train/mask-archives.txt
 
 while IFS= read -r MYTHOS_SUFFIX; do
   curl -fL --retry 5 \
     "https://storage.googleapis.com/openimages/v5/validation-masks/validation-masks-${MYTHOS_SUFFIX}.zip" \
     -o "data/downloads/open-images/validation-masks/${MYTHOS_SUFFIX}.zip"
-  unzip -q "data/downloads/open-images/validation-masks/${MYTHOS_SUFFIX}.zip" \
-    -d data/sources/open-images/masks/validation
 done < data/sources/open-images/plans/validation/mask-archives.txt
+```
+
+Los 16 ZIP contienen millones de máscaras porque se agrupan sólo por el primer
+carácter del ImageID. No las extraigas todas. Materializa únicamente las 42 mil
+aproximadas que quedaron registradas en los planes:
+
+```bash
+python scripts/extract_open_images_masks.py \
+  --plan-csv data/sources/open-images/plans/train/masks_data.csv \
+  --archives-dir data/downloads/open-images/train-masks \
+  --output-dir data/sources/open-images/masks/train
+
+python scripts/extract_open_images_masks.py \
+  --plan-csv data/sources/open-images/plans/validation/masks_data.csv \
+  --archives-dir data/downloads/open-images/validation-masks \
+  --output-dir data/sources/open-images/masks/validation
 ```
 
 Convierte las segmentaciones seleccionadas a objetos RGBA:

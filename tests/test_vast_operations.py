@@ -2,6 +2,7 @@ import json
 import os
 import runpy
 import subprocess
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -15,6 +16,11 @@ def _audit_function() -> Callable[[Path, int, int], dict[str, Any]]:
 
 def _open_images_functions() -> dict[str, Any]:
     script = Path(__file__).parents[1] / "scripts/plan_open_images_subset.py"
+    return runpy.run_path(str(script))
+
+
+def _mask_extraction_functions() -> dict[str, Any]:
+    script = Path(__file__).parents[1] / "scripts/extract_open_images_masks.py"
     return runpy.run_path(str(script))
 
 
@@ -130,6 +136,7 @@ def test_open_images_plan_balances_classes_and_writes_download_inputs(
     )
     manifest = write(
         tmp_path / "plan",
+        "train",
         fieldnames,
         records,
         {"/m/shirt": "Shirt", "/m/shoe": "Shoe"},
@@ -140,5 +147,33 @@ def test_open_images_plan_balances_classes_and_writes_download_inputs(
 
     assert len(records) == 4
     assert manifest["records"] == 4
-    assert (tmp_path / "plan/image-ids.txt").read_text().count("\n") == 4
+    image_ids = (tmp_path / "plan/image-ids.txt").read_text().splitlines()
+    assert len(image_ids) == 4
+    assert all(image_id.startswith("train/") for image_id in image_ids)
+    assert manifest["split"] == "train"
     assert json.loads((tmp_path / "plan/subset-plan.json").read_text())["seed"] == 42
+
+
+def test_extract_open_images_masks_only_materializes_planned_files(
+    tmp_path: Path,
+) -> None:
+    plan = tmp_path / "masks_data.csv"
+    plan.write_text(
+        "ImageID,MaskPath\n0abc,mask-a.png\n1def,nested/mask-b.png\n"
+    )
+    archives = tmp_path / "archives"
+    archives.mkdir()
+    with zipfile.ZipFile(archives / "0.zip", "w") as archive:
+        archive.writestr("mask-a.png", b"selected-a")
+        archive.writestr("unused.png", b"unused")
+    with zipfile.ZipFile(archives / "1.zip", "w") as archive:
+        archive.writestr("nested/mask-b.png", b"selected-b")
+
+    extract = cast(Any, _mask_extraction_functions()["extract_selected_masks"])
+    output = tmp_path / "masks"
+    result = extract(plan, archives, output)
+
+    assert result == {"archives": 2, "requested": 2, "extracted": 2}
+    assert (output / "mask-a.png").read_bytes() == b"selected-a"
+    assert (output / "mask-b.png").read_bytes() == b"selected-b"
+    assert not (output / "unused.png").exists()

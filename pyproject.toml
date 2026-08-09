@@ -38,6 +38,10 @@ evaluation = [
   "scipy>=1.11,<1.17",
   "torchmetrics[image]>=1.9,<2",
 ]
+datasets = [
+  "boto3>=1.35,<2",
+  "tqdm>=4.66,<5",
+]
 dev = [
   "mypy>=1.13,<2",
   "pytest>=8.3,<10",

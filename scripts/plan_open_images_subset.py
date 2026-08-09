@@ -58,6 +58,7 @@ def select_annotations(
 
 def write_plan(
     output_directory: Path,
+    split: str,
     fieldnames: list[str],
     records: list[dict[str, str]],
     names_by_mid: dict[str, str],
@@ -75,7 +76,8 @@ def write_plan(
         writer.writerows(records)
     image_ids = sorted({record["ImageID"] for record in records})
     (output_directory / "image-ids.txt").write_text(
-        "\n".join(image_ids) + "\n", encoding="utf-8"
+        "\n".join(f"{split}/{image_id}" for image_id in image_ids) + "\n",
+        encoding="utf-8",
     )
     suffixes = sorted({image_id[0].lower() for image_id in image_ids})
     (output_directory / "mask-archives.txt").write_text(
@@ -85,6 +87,7 @@ def write_plan(
     manifest = {
         "schema_version": 1,
         "created_at": datetime.now(timezone.utc).isoformat(),
+        "split": split,
         "seed": seed,
         "maximum_per_class": maximum_per_class,
         "records": len(records),
@@ -113,6 +116,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--class-descriptions", type=Path, required=True)
     parser.add_argument("--annotations", type=Path)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--split", choices=("train", "validation"))
     parser.add_argument("--class-name", action="append", default=[])
     parser.add_argument("--search-class")
     parser.add_argument("--maximum-per-class", type=int, default=5000)
@@ -132,8 +136,14 @@ def main() -> int:
         ]
         print(json.dumps(matches[:100], indent=2, ensure_ascii=False))
         return 0
-    if arguments.annotations is None or arguments.output is None:
-        raise SystemExit("--annotations y --output son obligatorios al crear un plan.")
+    if (
+        arguments.annotations is None
+        or arguments.output is None
+        or arguments.split is None
+    ):
+        raise SystemExit(
+            "--annotations, --output y --split son obligatorios al crear un plan."
+        )
     if not arguments.class_name:
         raise SystemExit("Repite --class-name al menos una vez.")
     if arguments.maximum_per_class <= 0:
@@ -157,6 +167,7 @@ def main() -> int:
         raise SystemExit("Clases sin segmentaciones: " + ", ".join(absent))
     manifest = write_plan(
         arguments.output,
+        arguments.split,
         fieldnames,
         records,
         names_by_mid,
