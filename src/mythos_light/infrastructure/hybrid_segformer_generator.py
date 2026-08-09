@@ -156,6 +156,9 @@ class HybridUNetDecoder(nn.Module):
 class HybridSegformerGenerator(nn.Module):
     """U-Net/ResNet local condicionado por las cuatro escalas MiT de SegFormer."""
 
+    image_mean: Tensor
+    image_std: Tensor
+
     def __init__(
         self,
         encoder: SegformerModel,
@@ -260,6 +263,9 @@ class MaskedEditOutput:
 
 class TaskConditionedSegformerGenerator(nn.Module):
     """Generador compartido para inpainting, eliminación y reemplazo."""
+
+    image_mean: Tensor
+    image_std: Tensor
 
     def __init__(
         self,

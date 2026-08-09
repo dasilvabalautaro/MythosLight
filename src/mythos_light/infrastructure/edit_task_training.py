@@ -196,6 +196,9 @@ def balanced_sampling_weights(groups: tuple[str, ...]) -> list[float]:
 class SegformerMultiScalePerceptualLoss(nn.Module):
     """Distancia semántica en las cuatro escalas MiT de SegFormer."""
 
+    image_mean: Tensor
+    image_std: Tensor
+
     def __init__(self, encoder: SegformerModel, image_mean: Tensor, image_std: Tensor) -> None:
         super().__init__()
         self.encoder = encoder
@@ -643,7 +646,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
                 discriminator_loss: Tensor = torch.add(
                     real_discriminator_loss, fake_discriminator_loss
                 ).mul(0.5)
-            grad_scaler.scale(discriminator_loss).backward()  # type: ignore[no-untyped-call]
+            cast(Any, grad_scaler.scale(discriminator_loss)).backward()
             grad_scaler.unscale_(discriminator_optimizer)
             torch.nn.utils.clip_grad_norm_(discriminator.parameters(), max_norm=1.0)
             grad_scaler.step(discriminator_optimizer)
