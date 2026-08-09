@@ -20,6 +20,7 @@ from mythos_light.infrastructure.edit_task_training import (  # noqa: E402
     SegformerEditTaskTrainingEngine,
     SegformerMultiScalePerceptualLoss,
     TaskConditionedPatchDiscriminator,
+    balanced_sampling_weights,
     masked_patch_lsgan_loss,
     masked_style_distance,
 )
@@ -105,6 +106,14 @@ def test_adversarial_loss_prioritizes_edited_patches() -> None:
     outside_loss = masked_patch_lsgan_loss(error_outside, mask, real=True)
 
     assert float(inside_loss) > float(outside_loss) * 5
+
+
+def test_balanced_sampling_inverts_task_class_frequency() -> None:
+    weights = balanced_sampling_weights(
+        ("remove:shoe", "remove:shoe", "remove:bag", "replace:bag")
+    )
+
+    assert weights == [0.25, 0.25, 0.5, 1.0]
 
 
 def test_task_cost_chart_contains_all_three_panels(tmp_path: Path) -> None:

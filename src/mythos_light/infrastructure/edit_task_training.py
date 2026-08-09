@@ -15,7 +15,7 @@ from safetensors.torch import save_model
 from torch import Tensor, nn
 from torch.nn import functional as functional
 from torch.optim import Adam, AdamW
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, WeightedRandomSampler
 from transformers import SegformerModel
 
 from mythos_light.domain.models import (
@@ -173,6 +173,21 @@ def masked_patch_lsgan_loss(logits: Tensor, mask: Tensor, real: bool) -> Tensor:
     loss = (logits - target).square()
     result: Tensor = (loss * weights).sum() / weights.sum().clamp_min(1.0)
     return result
+
+
+def balanced_sampling_weights(groups: tuple[str, ...]) -> list[float]:
+    if not groups:
+        raise ValueError("Se necesita al menos un grupo para balancear el muestreo.")
+    counts: dict[str, int] = {}
+    groups_by_task: dict[str, set[str]] = {}
+    for group in groups:
+        counts[group] = counts.get(group, 0) + 1
+        task = group.partition(":")[0]
+        groups_by_task.setdefault(task, set()).add(group)
+    return [
+        1.0 / (len(groups_by_task[group.partition(":")[0]]) * counts[group])
+        for group in groups
+    ]
 
 
 class SegformerMultiScalePerceptualLoss(nn.Module):
@@ -452,6 +467,7 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
         return {
             "image_size": config.image_size,
             "discriminator_base_channels": config.discriminator_base_channels,
+            "balanced_sampling": int(config.balanced_sampling),
         }
 
     @staticmethod
@@ -471,10 +487,21 @@ class SegformerEditTaskTrainingEngine(TaskEditTrainingEngine):
             max_samples=config.eval_samples,
         )
         generator = torch.Generator().manual_seed(config.seed)
+        sampler = (
+            WeightedRandomSampler(
+                balanced_sampling_weights(train.sampling_groups),
+                num_samples=len(train),
+                replacement=True,
+                generator=generator,
+            )
+            if config.balanced_sampling
+            else None
+        )
         train_loader = DataLoader(
             train,
             batch_size=config.batch_size,
-            shuffle=True,
+            shuffle=sampler is None,
+            sampler=sampler,
             num_workers=0,
             generator=generator,
         )

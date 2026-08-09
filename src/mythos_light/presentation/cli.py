@@ -13,6 +13,7 @@ from mythos_light.application.check_image_to_image import (
 )
 from mythos_light.application.check_model import CheckModel, CheckModelCommand
 from mythos_light.application.download_model import DownloadModel, DownloadModelCommand
+from mythos_light.application.evaluate_edit_tasks import EvaluateEditTasks
 from mythos_light.application.prepare_cycle_gan_dataset import (
     PrepareCycleGanDataset,
     PrepareCycleGanDatasetCommand,
@@ -29,6 +30,7 @@ from mythos_light.domain.models import (
     CycleGanTrainingConfig,
     EditorDatasetConfig,
     EditTaskDatasetConfig,
+    EditTaskEvaluationConfig,
     EditTaskTrainingConfig,
     FashionTrainingConfig,
     ModelSpec,
@@ -245,7 +247,39 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     train_tasks.add_argument("--discriminator-base-channels", type=int, default=32)
     train_tasks.add_argument("--resume-from", type=Path)
     train_tasks.add_argument("--checkpoint-every", type=int, default=1)
+    train_tasks.add_argument(
+        "--balanced-sampling",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+    )
     train_tasks.add_argument("--seed", type=int, default=42)
+    evaluate_tasks = subparsers.add_parser(
+        "evaluate-edit-tasks",
+        help="Evalúa semántica y, opcionalmente, LPIPS/FID/KID y pose.",
+    )
+    evaluate_tasks.add_argument("--model-path", type=Path, default=settings.model_directory)
+    evaluate_tasks.add_argument(
+        "--checkpoint",
+        type=Path,
+        default=Path("artifacts/edit-tasks/task-editor.safetensors"),
+    )
+    evaluate_tasks.add_argument(
+        "--manifest",
+        type=Path,
+        default=Path("data/edit_tasks/editor_tasks_v2/task-manifest.json"),
+    )
+    evaluate_tasks.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("artifacts/edit-tasks/evaluation"),
+    )
+    evaluate_tasks.add_argument("--image-size", type=int, default=256)
+    evaluate_tasks.add_argument("--batch-size", type=int, default=4)
+    evaluate_tasks.add_argument("--samples", type=int, default=1000)
+    evaluate_tasks.add_argument("--standard-metrics", action="store_true")
+    evaluate_tasks.add_argument("--pose-metrics", action="store_true")
+    evaluate_tasks.add_argument("--kid-subset-size", type=int, default=50)
+    evaluate_tasks.add_argument("--pose-score-threshold", type=float, default=0.7)
     style_dataset = subparsers.add_parser(
         "prepare-style-dataset",
         help="Prepara y audita un preset artístico específico.",
@@ -655,6 +689,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     discriminator_base_channels=arguments.discriminator_base_channels,
                     resume_from=arguments.resume_from,
                     checkpoint_every=arguments.checkpoint_every,
+                    balanced_sampling=arguments.balanced_sampling,
                     seed=arguments.seed,
                 )
             )
@@ -685,6 +720,44 @@ def main(argv: Sequence[str] | None = None) -> int:
                         else None
                     ),
                     "final_metrics": asdict(edit_result.history[-1]),
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    if arguments.command == "evaluate-edit-tasks":
+        from mythos_light.infrastructure.edit_task_evaluation import (
+            AdvancedEditTaskEvaluationEngine,
+        )
+
+        evaluator = EvaluateEditTasks(AdvancedEditTaskEvaluationEngine())
+        try:
+            evaluation = evaluator.execute(
+                EditTaskEvaluationConfig(
+                    model_path=arguments.model_path,
+                    checkpoint_path=arguments.checkpoint,
+                    manifest_path=arguments.manifest,
+                    output_directory=arguments.output_dir,
+                    image_size=arguments.image_size,
+                    batch_size=arguments.batch_size,
+                    samples=arguments.samples,
+                    standard_metrics=arguments.standard_metrics,
+                    pose_metrics=arguments.pose_metrics,
+                    kid_subset_size=arguments.kid_subset_size,
+                    pose_score_threshold=arguments.pose_score_threshold,
+                )
+            )
+        except (RuntimeError, ValueError, OSError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        print(
+            json.dumps(
+                {
+                    "status": "evaluated",
+                    "device": evaluation.device,
+                    "metrics": str(evaluation.metrics_path),
+                    "results": asdict(evaluation.metrics),
                 },
                 indent=2,
             )

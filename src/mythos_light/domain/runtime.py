@@ -6,6 +6,8 @@ from pathlib import Path
 from mythos_light.domain.models import (
     CycleGanTrainingConfig,
     CycleGanTrainingResult,
+    EditTaskEvaluationConfig,
+    EditTaskEvaluationResult,
     EditTaskTrainingConfig,
     EditTaskTrainingResult,
     FashionTrainingConfig,
@@ -53,3 +55,11 @@ class TaskEditTrainingEngine(ABC):
     @abstractmethod
     def train(self, config: EditTaskTrainingConfig) -> EditTaskTrainingResult:
         """Entrena y evalúa las tres tareas sobre targets conocidos."""
+
+
+class TaskEditEvaluationEngine(ABC):
+    """Puerto para evaluar calidad perceptual, semántica y pose."""
+
+    @abstractmethod
+    def evaluate(self, config: EditTaskEvaluationConfig) -> EditTaskEvaluationResult:
+        """Evalúa un checkpoint sobre el split de test sin modificarlo."""

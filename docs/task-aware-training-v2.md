@@ -184,6 +184,10 @@ estado y los dos `.safetensors` deben restaurarse juntos dentro del mismo
 `--output-dir`; de esa manera se conserva tanto el modelo actual como el mejor
 modelo observado.
 
+El sampler de entrenamiento está balanceado por la combinación `tarea:clase`
+de Open Images. Consulta [evaluación avanzada](advanced-evaluation.md) para el
+formato v3, las métricas y las ablaciones.
+
 ## Verificación local
 
 Un pase real forward + backward con SegFormer-B0, entrada 64×64 y el encoder
@@ -211,7 +215,7 @@ pesos, optimizadores, época e historial en pruebas automatizadas.
   armonización de color, escala, iluminación y bordes para calidad fotográfica.
 - Faltan métricas perceptuales y evaluación semántica por tarea.
 
-El preprocesador Open Images, el perceptual multiescala, la armonización y la
-reanudación ya están implementados. La siguiente iteración debe añadir métricas
-LPIPS/FID/KID por tarea, evaluación de preservación semántica/pose y un sampler
-balanceado por clase de objeto.
+El preprocesador Open Images, perceptual multiescala, armonización, reanudación,
+evaluación avanzada y muestreo balanceado ya están implementados. La siguiente
+iteración debe añadir evaluación humana estructurada, intervalos de confianza y
+un conjunto de regresión visual congelado.

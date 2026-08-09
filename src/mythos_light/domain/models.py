@@ -305,6 +305,7 @@ class EditTaskTrainingConfig:
     discriminator_base_channels: int = 32
     resume_from: Path | None = None
     checkpoint_every: int = 1
+    balanced_sampling: bool = True
     seed: int = 42
 
 
@@ -386,3 +387,38 @@ class OpenImagesCutoutArtifact:
     missing_images: int
     missing_masks: int
     rejected_masks: int
+
+
+@dataclass(frozen=True, slots=True)
+class EditTaskEvaluationConfig:
+    model_path: Path
+    checkpoint_path: Path
+    manifest_path: Path
+    output_directory: Path
+    image_size: int = 256
+    batch_size: int = 4
+    samples: int = 1_000
+    standard_metrics: bool = False
+    pose_metrics: bool = False
+    kid_subset_size: int = 50
+    pose_score_threshold: float = 0.7
+
+
+@dataclass(frozen=True, slots=True)
+class EditTaskEvaluationMetrics:
+    samples: int
+    masked_semantic_miou: float
+    lpips: float | None
+    fid: float | None
+    kid_mean: float | None
+    kid_std: float | None
+    pose_pck_01: float | None
+    pose_detection_rate: float | None
+    per_task: dict[str, dict[str, float | int | None]]
+
+
+@dataclass(frozen=True, slots=True)
+class EditTaskEvaluationResult:
+    device: str
+    metrics_path: Path
+    metrics: EditTaskEvaluationMetrics

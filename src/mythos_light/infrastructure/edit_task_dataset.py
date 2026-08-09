@@ -30,6 +30,19 @@ TASK_NAMES = {
 }
 
 
+def _cutout_labels(directory: Path) -> dict[str, str]:
+    manifest_path = directory / "cutout-manifest.json"
+    if not manifest_path.is_file():
+        return {}
+    payload = cast(dict[str, Any], json.loads(manifest_path.read_text()))
+    records = cast(list[dict[str, Any]], payload.get("records", []))
+    return {
+        str(record["cutout"]): str(record.get("label_id") or "unknown")
+        for record in records
+        if record.get("cutout")
+    }
+
+
 def _images(directory: Path) -> list[Path]:
     if not directory.is_dir():
         raise ValueError(f"No existe el directorio: {directory}")
@@ -92,19 +105,22 @@ class EditTaskManifestRepository(EditTaskDatasetRepository):
                 config.seed + 1_000_000,
             ),
         )
-        records: dict[str, list[dict[str, int | str]]] = {}
+        records: dict[str, list[dict[str, Any]]] = {}
         stats: list[EditTaskSplitStats] = []
         for split, content_dir, style_dir, cutout_dir, count, seed in split_definitions:
             content = _images(content_dir)
             styles = _images(style_dir)
             cutouts = _valid_cutouts(cutout_dir)
+            cutout_labels = _cutout_labels(cutout_dir)
             if not content or not styles:
                 raise ValueError(f"{split}: contenido y estilos no pueden estar vacíos.")
             if len(cutouts) < 2:
                 raise ValueError(
                     f"{split}: se necesitan al menos dos PNG RGBA con transparencia."
                 )
-            split_records = self._records(content, styles, cutouts, count, seed)
+            split_records = self._records(
+                content, styles, cutouts, cutout_labels, count, seed
+            )
             records[split] = split_records
             stats.append(
                 EditTaskSplitStats(
@@ -118,7 +134,7 @@ class EditTaskManifestRepository(EditTaskDatasetRepository):
                 )
             )
         payload = {
-            "schema_version": 2,
+            "schema_version": 3,
             "dataset": config.dataset_name,
             "prepared_at": datetime.now(timezone.utc).isoformat(),
             "source_dataset": str(source),
@@ -147,11 +163,12 @@ class EditTaskManifestRepository(EditTaskDatasetRepository):
         content: list[Path],
         styles: list[Path],
         cutouts: list[Path],
+        cutout_labels: dict[str, str],
         samples_per_task: int,
         seed: int,
-    ) -> list[dict[str, int | str]]:
+    ) -> list[dict[str, Any]]:
         generator = random.Random(seed)
-        result: list[dict[str, int | str]] = []
+        result: list[dict[str, Any]] = []
         for task in EditTask:
             for index in range(samples_per_task):
                 object_a = generator.randrange(len(cutouts))
@@ -166,6 +183,12 @@ class EditTaskManifestRepository(EditTaskDatasetRepository):
                         "style": str(styles[generator.randrange(len(styles))].resolve()),
                         "object_a": str(cutouts[object_a].resolve()),
                         "object_b": str(cutouts[object_b].resolve()),
+                        "object_a_label": cutout_labels.get(
+                            cutouts[object_a].name, "unknown"
+                        ),
+                        "object_b_label": cutout_labels.get(
+                            cutouts[object_b].name, "unknown"
+                        ),
                         "seed": generator.randrange(2**31),
                     }
                 )
@@ -286,6 +309,20 @@ class TaskAwareEditDataset(Dataset[EditBatch]):
 
     def __len__(self) -> int:
         return len(self._records)
+
+    @property
+    def sampling_groups(self) -> tuple[str, ...]:
+        groups: list[str] = []
+        for record in self._records:
+            task = EditTask(int(record["task"]))
+            if task == EditTask.INPAINT:
+                label = "none"
+            elif task == EditTask.REMOVE:
+                label = str(record.get("object_a_label", "unknown"))
+            else:
+                label = str(record.get("object_b_label", "unknown"))
+            groups.append(f"{TASK_NAMES[task]}:{label}")
+        return tuple(groups)
 
     def __getitem__(self, index: int) -> EditBatch:
         record = self._records[index]

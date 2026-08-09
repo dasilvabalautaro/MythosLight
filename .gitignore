@@ -24,6 +24,7 @@ dist/
 build/
 *.egg-info/
 .ipynb_checkpoints/
+.cache/
 
 # Variables privadas, credenciales y logs
 .env
@@ -42,6 +43,7 @@ runs/
 wandb/
 lightning_logs/
 mlruns/
+torch-hub/
 
 # Pesos y exportaciones que no deben aparecer fuera de las carpetas anteriores
 *.safetensors
@@ -56,4 +58,3 @@ mlruns/
 *.tar.gz
 *.tgz
 *.7z
-

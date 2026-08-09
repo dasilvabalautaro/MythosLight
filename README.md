@@ -153,6 +153,10 @@ SegFormer como pérdida perceptual y armoniza color/bordes de los objetos
 sintéticos. Produce checkpoints separados, métricas, muestras,
 `training-costs.svg` y `training-state-latest.pt` para reanudar.
 
+La [evaluación avanzada](docs/advanced-evaluation.md) añade mIoU semántico dentro
+de la máscara y, opcionalmente, LPIPS/FID/KID y preservación de pose. El muestreo
+de entrenamiento queda balanceado por tarea y clase Open Images.
+
 Después de preparar las fuentes, el entrenamiento predeterminado ejecuta:
 
 ```bash

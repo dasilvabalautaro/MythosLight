@@ -84,6 +84,12 @@ crear otra instancia o reiniciar el proceso, restáuralo junto con datasets y
 pesos, y pásalo mediante `train-edit-tasks --resume-from`. El número de
 `--epochs` es el total final que debe alcanzar la corrida.
 
+La evaluación LPIPS/FID/KID se habilita con
+`python -m pip install -e '.[gpu,evaluation]'`. TorchMetrics, Inception, AlexNet
+y Keypoint R-CNN usan caché local; colócala en el volumen persistente para no
+repetir descargas al cambiar de instancia. Consulta
+[evaluación avanzada](advanced-evaluation.md).
+
 ## Regreso a esta máquina
 
 El perfil del iMac Intel se mantiene separado:

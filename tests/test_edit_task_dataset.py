@@ -51,6 +51,16 @@ def test_task_manifest_and_loader_cover_all_three_tasks(tmp_path: Path) -> None:
     for directory in (cutout_train, cutout_test):
         _cutout(directory / "one.png", (255, 0, 0), ellipse=False)
         _cutout(directory / "two.png", (0, 255, 0), ellipse=True)
+        (directory / "cutout-manifest.json").write_text(
+            json.dumps(
+                {
+                    "records": [
+                        {"cutout": "one.png", "label_id": "/m/one"},
+                        {"cutout": "two.png", "label_id": "/m/two"},
+                    ]
+                }
+            )
+        )
     artifact = EditTaskManifestRepository().prepare(
         EditTaskDatasetConfig(
             source_dataset_path=source,
@@ -66,6 +76,12 @@ def test_task_manifest_and_loader_cover_all_three_tasks(tmp_path: Path) -> None:
     assert len(manifest["records"]["train"]) == 6
     assert {record["task"] for record in manifest["records"]["train"]} == {0, 1, 2}
     dataset = TaskAwareEditDataset(artifact.manifest_path, "train", image_size=64)
+    assert "inpaint:none" in dataset.sampling_groups
+    assert all("unknown" not in group for group in dataset.sampling_groups)
+    assert all(
+        group == "inpaint:none" or group.endswith(("/m/one", "/m/two"))
+        for group in dataset.sampling_groups
+    )
     samples = [dataset[index] for index in range(len(dataset))]
     assert {int(sample["task_id"]) for sample in samples} == {
         int(EditTask.INPAINT),
